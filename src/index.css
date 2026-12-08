@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --tv-bg: #F7F9FC;
+    --tv-surface: #FFFFFF;
+    --tv-accent: #6B91C9;
+    --tv-accent-hover: #537AB5;
+    --tv-secondary: #A8CFC8;
+    --tv-text: #344054;
+    --tv-heading: #1D2939;
+    --tv-muted: #667085;
+    --tv-border: #E4E7EC;
+  }
+
+  body {
+    font-family: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: var(--tv-bg);
+    color: var(--tv-text);
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Manrope', sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
