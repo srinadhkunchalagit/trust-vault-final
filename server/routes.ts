@@ -315,8 +315,16 @@ export function createApiRouter(): express.Router {
       const uploadedRow = db
         .prepare(`
           SELECT COUNT(*) as count
-          FROM documents
-          WHERE owner_id = ? AND status = 'ACTIVE'
+          FROM documents d
+          WHERE d.owner_id = ?
+            AND d.status = 'ACTIVE'
+            AND NOT EXISTS (
+              SELECT 1
+              FROM document_permissions dp
+              WHERE dp.document_id = d.document_id
+                AND dp.access_status = 'GRANTED'
+                AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+            )
         `)
         .get(userId) as { count: number };
 
@@ -496,6 +504,8 @@ export function createApiRouter(): express.Router {
               SELECT 1
               FROM document_permissions dp
               WHERE dp.document_id = d.document_id
+                AND dp.access_status = 'GRANTED'
+                AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
             )
             ${searchSql}
           ORDER BY d.uploaded_at DESC
@@ -510,6 +520,34 @@ export function createApiRouter(): express.Router {
         uploaded_at: string;
       }>;
 
+      const myUploadedCountRow = db
+        .prepare(`
+          SELECT COUNT(*) as count
+          FROM documents d
+          WHERE d.owner_id = ?
+            AND d.status = 'ACTIVE'
+            AND NOT EXISTS (
+              SELECT 1
+              FROM document_permissions dp
+              WHERE dp.document_id = d.document_id
+                AND dp.access_status = 'GRANTED'
+                AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+            )
+        `)
+        .get(user.userId) as { count: number };
+
+      const sharedDocumentsCountRow = db
+        .prepare(`
+          SELECT COUNT(DISTINCT d.document_id) as count
+          FROM documents d
+          JOIN document_permissions dp ON dp.document_id = d.document_id
+          WHERE d.owner_id = ?
+            AND d.status = 'ACTIVE'
+            AND dp.access_status = 'GRANTED'
+            AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+        `)
+        .get(user.userId) as { count: number };
+
       res.json({
         documents: rows.map((row) => ({
           documentId: row.document_id,
@@ -521,6 +559,10 @@ export function createApiRouter(): express.Router {
           uploadedAt: row.uploaded_at,
           previewable: isPreviewableExtension(row.original_file_name),
         })),
+        counts: {
+          myUploadedCount: myUploadedCountRow.count,
+          sharedDocumentsCount: sharedDocumentsCountRow.count,
+        },
       });
     } catch (err) {
       console.error('My documents error:', err);
@@ -528,7 +570,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  // Deduplicated permission view for My Documents filters (View Only, Download Only, No Access)
+  // Deduplicated permission view for My Documents filters (View Only, Download Only, Revoked)
   router.get('/documents/my-shared-permissions', requireAuth, (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
@@ -578,7 +620,7 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      // Filter: NONE (No Access) — show documents with revoked/none permissions or zero active shares, deduplicated per document
+      // Filter: NONE (Revoked) — show documents with revoked/none permissions or zero active shares, deduplicated per document
       const rows = db
         .prepare(`
           SELECT
@@ -766,7 +808,7 @@ export function createApiRouter(): express.Router {
                   ? 'View Only'
                   : permType === 'DOWNLOAD'
                     ? 'Download'
-                    : 'No Access',
+                    : 'Revoked',
             relation: 'SHARED_BY_ME' as const,
             previewable: isPreviewableExtension(row.original_file_name),
           };
@@ -789,7 +831,7 @@ export function createApiRouter(): express.Router {
                 ? 'View Only'
                 : effective === 'DOWNLOAD'
                   ? 'Download'
-                  : 'No Access',
+                  : 'Revoked',
             relation: 'SHARED_WITH_ME' as const,
             previewable: isPreviewableExtension(row.original_file_name),
           };
@@ -1341,7 +1383,7 @@ export function createApiRouter(): express.Router {
       }
 
       if (permissionType !== 'VIEW' && permissionType !== 'DOWNLOAD' && permissionType !== 'NONE') {
-        res.status(400).json({ error: 'Permission must be View Only, Download, or No Access.' });
+        res.status(400).json({ error: 'Permission must be View Only, Download, or Revoked.' });
         return;
       }
 
@@ -1517,7 +1559,7 @@ export function createApiRouter(): express.Router {
           return;
         }
         if (permissionType !== 'VIEW' && permissionType !== 'DOWNLOAD' && permissionType !== 'NONE') {
-          res.status(400).json({ error: 'Each permission must be View Only, Download, or No Access.' });
+          res.status(400).json({ error: 'Each permission must be View Only, Download, or Revoked.' });
           return;
         }
         const recipient = db

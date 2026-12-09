@@ -38,7 +38,6 @@ const FILTER_OPTIONS: ReadonlyArray<{ key: PermissionFilter; label: string }> = 
   { key: 'ALL', label: 'All' },
   { key: 'VIEW', label: 'View Only' },
   { key: 'DOWNLOAD', label: 'Download' },
-  { key: 'NONE', label: 'No Access' },
 ];
 
 export function SharedDocumentsView({
@@ -180,7 +179,7 @@ export function SharedDocumentsView({
   const permissionText = (perm: 'VIEW' | 'DOWNLOAD' | 'NONE') => {
     if (perm === 'VIEW') return 'View Only';
     if (perm === 'DOWNLOAD') return 'Download';
-    return 'No Access';
+    return 'Revoked';
   };
 
   const handleConfirmDelete = async () => {
@@ -427,7 +426,7 @@ export function SharedDocumentsView({
                         ) : doc.permissionType === 'DOWNLOAD' ? (
                           <span className="text-[#537AB5]">Download</span>
                         ) : (
-                          <span className="text-[#D92D20]">No Access</span>
+                          <span className="text-[#D92D20]">Revoked</span>
                         )}
                       </td>
                       <td className="py-3.5 px-6 text-right">

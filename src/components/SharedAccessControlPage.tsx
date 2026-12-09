@@ -313,7 +313,7 @@ export function SharedAccessControlPage({
   const permissionLabel = (perm: 'VIEW' | 'DOWNLOAD' | 'NONE') => {
     if (perm === 'VIEW') return 'View Only';
     if (perm === 'DOWNLOAD') return 'Download';
-    return 'No Access';
+    return 'Revoked';
   };
 
   const applyPermissionChange = async (params: {
@@ -341,7 +341,7 @@ export function SharedAccessControlPage({
         'success',
         params.permissionType === 'NONE' ? 'Access revoked' : 'Access granted',
         params.permissionType === 'NONE'
-          ? `${params.recipientUsername} no longer has access to "${params.documentName}".`
+          ? `Access revoked for ${params.recipientUsername} on "${params.documentName}".`
           : `${params.recipientUsername} granted ${permissionLabel(params.permissionType)} access to "${params.documentName}".`
       );
       setLocalSyncTick((n) => n + 1);

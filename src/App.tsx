@@ -269,7 +269,7 @@ export default function App() {
         loggingOut={loggingOut}
         headerAction={
           activePage === 'my-documents' ? (
-            <div className="flex flex-col items-start sm:items-end gap-2">
+            <div className="flex flex-col items-start sm:items-end gap-3.5">
               <button
                 type="button"
                 onClick={() => setUploadModalOpen(true)}
@@ -280,15 +280,15 @@ export default function App() {
                 <UploadCloud className="w-4 h-4 shrink-0" />
                 <span>Upload File</span>
               </button>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={() => navigateToSharedTab('shared-by-me')}
                   title="Shared By Me"
                   aria-label="Shared By Me"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] bg-white hover:bg-[#EEF3FB] hover:border-[#6B91C9]/60 px-2.5 py-1.5 text-xs font-medium text-[#344054] hover:text-[#355A91] transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#E4E7EC] bg-white hover:bg-[#EEF3FB] hover:border-[#6B91C9]/60 px-3 py-2 text-xs font-semibold text-[#344054] hover:text-[#355A91] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Share2 className="w-3.5 h-3.5 text-[#537AB5] shrink-0" />
+                  <Share2 className="w-[18px] h-[18px] text-[#537AB5] shrink-0" />
                   <span>Shared By Me</span>
                 </button>
                 <button
@@ -296,9 +296,9 @@ export default function App() {
                   onClick={() => navigateToSharedTab('shared-with-me')}
                   title="Shared With Me"
                   aria-label="Shared With Me"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#E4E7EC] bg-white hover:bg-[#EDF7F5] hover:border-[#539188]/60 px-2.5 py-1.5 text-xs font-medium text-[#344054] hover:text-[#2B5F58] transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-2 rounded-lg border border-[#E4E7EC] bg-white hover:bg-[#EDF7F5] hover:border-[#539188]/60 px-3 py-2 text-xs font-semibold text-[#344054] hover:text-[#2B5F58] transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Users className="w-3.5 h-3.5 text-[#3F7A72] shrink-0" />
+                  <Users className="w-[18px] h-[18px] text-[#3F7A72] shrink-0" />
                   <span>Shared With Me</span>
                 </button>
               </div>

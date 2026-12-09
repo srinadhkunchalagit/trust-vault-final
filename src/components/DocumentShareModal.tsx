@@ -136,7 +136,7 @@ export function DocumentShareModal({
                 Share Document · {document.documentName}
               </h2>
               <p className="text-xs text-[#667085]">
-                Choose View Only, Download, or No Access for each registered user.
+                Choose View Only or Download to grant access, or Revoked to restrict access.
               </p>
             </div>
           </div>
@@ -213,7 +213,7 @@ export function DocumentShareModal({
                           ? 'View Only'
                           : selectedPermission === 'DOWNLOAD'
                             ? 'Download'
-                            : 'No Access'}
+                            : 'Revoked'}
                       </span>
                     </p>
                   </div>
@@ -237,7 +237,7 @@ export function DocumentShareModal({
                         },
                         {
                           value: 'NONE',
-                          label: 'No Access',
+                          label: 'Revoked',
                           activeClass: 'bg-[#FFFFFF] text-[#1D2939] border border-[#D0D5DD] shadow-xs',
                         },
                       ] as const

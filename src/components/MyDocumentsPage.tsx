@@ -29,6 +29,8 @@ export function MyDocumentsPage({
 }: MyDocumentsPageProps) {
   // My Uploaded Documents (unshared only) + Search
   const [uploadedDocs, setUploadedDocs] = useState<MyDocument[]>([]);
+  const [myUploadedCount, setMyUploadedCount] = useState<number>(0);
+  const [sharedDocumentsCount, setSharedDocumentsCount] = useState<number>(0);
   const [uploadedSearch, setUploadedSearch] = useState('');
   const [uploadedSuggestionsOpen, setUploadedSuggestionsOpen] = useState(false);
   const [loadingDocs, setLoadingDocs] = useState(true);
@@ -47,9 +49,16 @@ export function MyDocumentsPage({
       if (uploadedSearch.trim()) params.set('search', uploadedSearch.trim());
       const qs = params.toString();
 
-      apiRequest<{ documents: MyDocument[] }>(`/api/documents/my${qs ? `?${qs}` : ''}`)
+      apiRequest<{
+        documents: MyDocument[];
+        counts?: { myUploadedCount: number; sharedDocumentsCount: number };
+      }>(`/api/documents/my${qs ? `?${qs}` : ''}`)
         .then((res) => {
-          if (active) setUploadedDocs(res.documents);
+          if (active) {
+            setUploadedDocs(res.documents);
+            setMyUploadedCount(res.counts?.myUploadedCount ?? res.documents.length);
+            setSharedDocumentsCount(res.counts?.sharedDocumentsCount ?? 0);
+          }
         })
         .catch((err) => {
           if (active) {
@@ -110,12 +119,19 @@ export function MyDocumentsPage({
     <div className="space-y-4">
       <section className="w-full bg-[#FFFFFF] border border-[#E4E7EC] rounded-xl overflow-visible">
         <div className="px-6 py-4 border-b border-[#E4E7EC] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <FolderLock className="w-4 h-4 text-[#6B91C9]" />
             <h2 className="font-display text-base font-semibold text-[#1D2939]">
               My Uploaded Documents
             </h2>
-            <span className="text-xs text-[#667085] ml-1">({uploadedDocs.length})</span>
+            <span className="text-xs text-[#667085] ml-0.5">({myUploadedCount})</span>
+            <span className="text-xs text-[#D0D5DD]" aria-hidden="true">·</span>
+            <span className="text-xs text-[#667085]">
+              Shared Documents:{' '}
+              <span className="font-semibold text-[#344054] tabular-nums">
+                {sharedDocumentsCount}
+              </span>
+            </span>
           </div>
 
           <div className="relative w-full md:w-80">
