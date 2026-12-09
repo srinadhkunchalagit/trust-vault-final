@@ -3,13 +3,13 @@ import { Check, Search, Share2, Users, X } from 'lucide-react';
 import { ApiError, apiRequest } from '../lib/api';
 import type { AccessControlUser, MyDocument } from '../types';
 
-type PermissionOption = 'VIEW' | 'DOWNLOAD' | 'NONE';
+type SharePermissionOption = 'VIEW' | 'DOWNLOAD';
 
 interface DocumentShareModalProps {
   document: MyDocument;
   onClose: () => void;
   onSaved: () => void;
-  onNotify: (type: 'success' | 'error' | 'info', title: string, message?: string) => void;
+  onNotify: (type: 'success' | 'error', title: string, message?: string) => void;
 }
 
 export function DocumentShareModal({
@@ -19,8 +19,9 @@ export function DocumentShareModal({
   onNotify,
 }: DocumentShareModalProps) {
   const [users, setUsers] = useState<AccessControlUser[]>([]);
-  const [draftPermissions, setDraftPermissions] = useState<Record<string, PermissionOption>>({});
-  const [initialPermissions, setInitialPermissions] = useState<Record<string, PermissionOption>>({});
+  const [selectedPermissions, setSelectedPermissions] = useState<
+    Record<string, SharePermissionOption | null>
+  >({});
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -38,12 +39,12 @@ export function DocumentShareModal({
       .then((res) => {
         if (!active) return;
         setUsers(res.users);
-        const map: Record<string, PermissionOption> = {};
+        // Neither View Only nor Download is preselected by default
+        const map: Record<string, SharePermissionOption | null> = {};
         for (const u of res.users) {
-          map[u.userId] = u.permissionType;
+          map[u.userId] = null;
         }
-        setDraftPermissions(map);
-        setInitialPermissions(map);
+        setSelectedPermissions(map);
       })
       .catch((err) => {
         if (active) {
@@ -65,29 +66,43 @@ export function DocumentShareModal({
     return users.filter((u) => u.username.toLowerCase().includes(q));
   }, [users, search]);
 
-  const hasChanges = useMemo(() => {
-    return users.some(
-      (u) => (draftPermissions[u.userId] ?? 'NONE') !== (initialPermissions[u.userId] ?? 'NONE')
-    );
-  }, [users, draftPermissions, initialPermissions]);
+  const selectedCount = useMemo(() => {
+    return users.filter((u) => {
+      const sel = selectedPermissions[u.userId];
+      return sel === 'VIEW' || sel === 'DOWNLOAD';
+    }).length;
+  }, [users, selectedPermissions]);
 
-  const handleSelectPermission = (userId: string, permission: PermissionOption) => {
-    setDraftPermissions((prev) => ({
+  const handleSelectPermission = (userId: string, permission: SharePermissionOption) => {
+    setSelectedPermissions((prev) => ({
       ...prev,
-      [userId]: permission,
+      [userId]: prev[userId] === permission ? null : permission,
     }));
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (saving || selectedCount === 0) return;
     setSaving(true);
     setError(null);
 
     try {
-      const payload = users.map((u) => ({
-        recipientId: u.userId,
-        permissionType: draftPermissions[u.userId] ?? 'NONE',
-      }));
+      const payload = users
+        .map((u) => {
+          const perm = selectedPermissions[u.userId];
+          if (perm !== 'VIEW' && perm !== 'DOWNLOAD') return null;
+          return {
+            recipientId: u.userId,
+            permissionType: perm,
+          };
+        })
+        .filter((item): item is { recipientId: string; permissionType: SharePermissionOption } =>
+          Boolean(item)
+        );
+
+      if (payload.length === 0) {
+        setSaving(false);
+        return;
+      }
 
       const res = await apiRequest<{ success: boolean; changesApplied: number }>(
         `/api/documents/access-control/${encodeURIComponent(document.documentId)}/bulk`,
@@ -101,10 +116,14 @@ export function DocumentShareModal({
         onNotify(
           'success',
           'Sharing permissions saved',
-          `Updated access settings for "${document.documentName}".`
+          `Shared "${document.documentName}" with ${payload.length} ${payload.length === 1 ? 'recipient' : 'recipients'}.`
         );
       } else {
-        onNotify('info', 'No changes made', 'Existing permissions remain unchanged.');
+        onNotify(
+          'success',
+          'Permissions confirmed',
+          `Selected permissions for "${document.documentName}" are saved.`
+        );
       }
 
       onSaved();
@@ -136,7 +155,7 @@ export function DocumentShareModal({
                 Share Document · {document.documentName}
               </h2>
               <p className="text-xs text-[#667085]">
-                Choose View Only or Download to grant access, or Revoked to restrict access.
+                Select View Only or Download for each registered user you want to share with.
               </p>
             </div>
           </div>
@@ -190,7 +209,7 @@ export function DocumentShareModal({
             </div>
           ) : (
             filteredUsers.map((u) => {
-              const selectedPermission = draftPermissions[u.userId] ?? 'NONE';
+              const selectedPermission = selectedPermissions[u.userId] ?? null;
               return (
                 <div
                   key={u.userId}
@@ -199,22 +218,19 @@ export function DocumentShareModal({
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#1D2939] truncate">{u.username}</p>
                     <p className="text-xs text-[#667085] mt-0.5">
-                      Selected:{' '}
-                      <span
-                        className={`font-semibold ${
-                          selectedPermission === 'VIEW'
-                            ? 'text-[#16A34A]'
-                            : selectedPermission === 'DOWNLOAD'
-                              ? 'text-[#537AB5]'
-                              : 'text-[#667085]'
-                        }`}
-                      >
-                        {selectedPermission === 'VIEW'
-                          ? 'View Only'
-                          : selectedPermission === 'DOWNLOAD'
-                            ? 'Download'
-                            : 'Revoked'}
-                      </span>
+                      {selectedPermission === 'VIEW' ? (
+                        <>
+                          Selected:{' '}
+                          <span className="font-semibold text-[#16A34A]">View Only</span>
+                        </>
+                      ) : selectedPermission === 'DOWNLOAD' ? (
+                        <>
+                          Selected:{' '}
+                          <span className="font-semibold text-[#537AB5]">Download</span>
+                        </>
+                      ) : (
+                        <span>Not selected</span>
+                      )}
                     </p>
                   </div>
 
@@ -228,17 +244,12 @@ export function DocumentShareModal({
                         {
                           value: 'VIEW',
                           label: 'View Only',
-                          activeClass: 'bg-[#16A34A] text-white shadow-xs',
+                          activeClass: 'bg-[#16A34A] text-white shadow-xs ring-1 ring-[#15803D]',
                         },
                         {
                           value: 'DOWNLOAD',
                           label: 'Download',
-                          activeClass: 'bg-[#6B91C9] text-white shadow-xs',
-                        },
-                        {
-                          value: 'NONE',
-                          label: 'Revoked',
-                          activeClass: 'bg-[#FFFFFF] text-[#1D2939] border border-[#D0D5DD] shadow-xs',
+                          activeClass: 'bg-[#6B91C9] text-white shadow-xs ring-1 ring-[#537AB5]',
                         },
                       ] as const
                     ).map((opt) => {
@@ -254,7 +265,7 @@ export function DocumentShareModal({
                           className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
                             active
                               ? opt.activeClass
-                              : 'text-[#475467] hover:text-[#1D2939] hover:bg-white/70'
+                              : 'text-[#475467] hover:text-[#1D2939] hover:bg-white/80'
                           }`}
                         >
                           {opt.label}
@@ -284,7 +295,7 @@ export function DocumentShareModal({
             <button
               type="button"
               onClick={handleSave}
-              disabled={saving || loading || users.length === 0 || !hasChanges}
+              disabled={saving || loading || users.length === 0 || selectedCount === 0}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#6B91C9] hover:bg-[#537AB5] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold px-4 py-2 cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
