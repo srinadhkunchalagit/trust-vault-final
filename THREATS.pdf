@@ -1,0 +1,328 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [7 0 R 9 0 R 11 0 R 13 0 R 15 0 R 17 0 R] /Count 6 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+6 0 obj
+<< /Length 4618 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - THREATS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 1 of 6) Tj ET
+BT /F2 16 Tf 0.11 0.16 0.22 rg 50 734.0 Td (TrustVault Threat Model & Security Verification) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 693.1 Td (This document describes the security threats considered in TrustVault, the exact controls) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 678.2 Td (implemented in the application to stop each threat, and the automated tests executed) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 663.4 Td (against the live server to prove each control works.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 626.6 m 562 626.6 l S
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 591.8 Td (1. Architecture & Trust Boundaries) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 54 554.6 Td (Layer | Technology / Location | Trust Boundary) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 54 541.0 Td (Client SPA | React 19 + TypeScript \(src/\) | Untrusted execution environment; never trusted) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 62 527.4 Td (for authorization, permission filtering, or audit scoping.) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 54 513.8 Td (HTTP Edge & Middleware | Express \(server.ts\) | Sets security headers \(helmet\), parses) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 62 500.1 Td (JSON/cookies, enforces CSRF checks \(verifyCsrfProtection\) on all mutating /api routes.) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 54 486.5 Td (Authentication & Sessions | server/auth.ts | Validates credentials \(bcryptjs cost 12\),) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 62 472.9 Td (issues HttpOnly opaque session tokens stored as SHA-256 hashes in SQLite.) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 54 459.2 Td (API & Authorization | server/routes.ts | Server-side enforcement of ownership, VIEW vs) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 62 445.6 Td (DOWNLOAD vs REVOKED permissions, rate limits, input validation, and scoped audit queries.) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 54 432.0 Td (Database | node:sqlite \(server/db.ts\) | WAL-mode SQLite with PRAGMA foreign_keys = ON, CHECK) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 62 418.4 Td (constraints, transactions \(BEGIN IMMEDIATE\), and parameterized queries.) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 54 404.8 Td (Private File Storage | server/storage.ts \(storage/private/*.bin\) | Stored outside webroot) Tj ET
+BT /F1 8.5 Tf 0.20 0.25 0.33 rg 62 391.1 Td (under random UUIDv4 .bin keys \(0o600\), never directly routable via HTTP static middleware.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 356.6 m 562 356.6 l S
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 321.8 Td (2. Threats, Mitigations, and Proof Tests) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 279.6 Td (T1. Unauthenticated Access, Weak Credentials & Brute-Force Attacks) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 261.9 Td (- Attack Vector: An attacker hits document, dashboard, or audit endpoints without signing in;) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 248.0 Td (  registers weak/guessable passwords or invalid usernames; or runs high-rate credential stuffing) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 234.1 Td (  / password-guessing against /api/auth/login and /api/auth/change-password.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 219.2 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 204.4 Td (- requireAuth \(server/auth.ts\) validates the tv_session cookie against sessions \(checking) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 190.5 Td (  revoked_at IS NULL and expires_at > now\) on every protected route \(/api/auth/me,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 176.6 Td (  /api/dashboard, /api/documents/*, /api/audit-logs\), returning 401 when missing, expired, or) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 162.8 Td (  revoked.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 147.9 Td (- validateUsername enforces 3 32 characters matching ^[a-zA-Z0-9._-]+$.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 133.0 Td (- validatePasswordStrength requires >= 10 characters, uppercase, lowercase, digit, and special) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 119.1 Td (  character on both registration and password change.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 104.2 Td (- hashPassword / verifyPassword use bcryptjs with work factor 12.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 89.4 Td (- authLimiter \(express-rate-limit in server/routes.ts\) caps /api/auth/register,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 75.5 Td (  /api/auth/login, and /api/auth/change-password at 40 requests per 15 minutes per IP.) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 4587 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - THREATS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 2 of 6) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 741.0 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 726.1 Td (- Unauthenticated requests to GET /api/dashboard, GET /api/documents/my, and GET /api/audit-) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 712.2 Td (  logs return 401.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 697.4 Td (- Registration with a weak password \("weak"\) returns 400 and creates no user row.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 661.6 m 562 661.6 l S
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 629.8 Td (T2. Session Hijacking, Database Token Exposure & Stale Sessions After) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 607.0 Td (Password Change) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 589.2 Td (- Attack Vector: XSS attempts to steal session tokens from document.cookie or localStorage; an) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 575.4 Td (  offline SQLite dump exposes active session tokens; or an attacker holding a stolen cookie keeps) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 561.5 Td (  access after the legitimate user changes their password.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 546.6 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 531.8 Td (- createSession \(server/auth.ts\) generates 32 cryptographically random bytes) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 517.9 Td (  \(crypto.randomBytes\(32\)\) and persists only the SHA-256 digest \(hashSessionToken\) in) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 504.0 Td (  sessions. Raw tokens are never stored in the database.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 489.1 Td (- setSessionCookie sets the tv_session cookie as httpOnly: true, blocking JavaScript access) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 475.2 Td (  \(SameSite=None; Secure; Partitioned over HTTPS, SameSite=Lax over HTTP\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 460.4 Td (- POST /api/auth/change-password calls revokeAllUserSessions\(user.user_id\) inside) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 446.5 Td (  withTransaction \(server/routes.ts\) and clears the cookie, immediately invalidating every) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 432.6 Td (  existing session for that account.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 417.8 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 402.9 Td (- POST /api/auth/login Set-Cookie header includes HttpOnly and sets tv_session.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 388.0 Td (- Changing a user's password via POST /api/auth/change-password immediately causes prior) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 374.1 Td (  tv_session cookies to fail GET /api/auth/me with 401.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 338.4 m 562 338.4 l S
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 306.5 Td (T3. Cross-Site Request Forgery \(CSRF\)) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 288.8 Td (- Attack Vector: A malicious third-party website tricks an authenticated TrustVault user's) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 274.9 Td (  browser into submitting cross-origin POST, PUT, or DELETE requests \(e.g., sharing a document) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 261.0 Td (  with the attacker or deleting files\) carrying the ambient tv_session cookie.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 246.1 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 231.2 Td (- verifyCsrfProtection \(server/auth.ts, mounted globally on /api in server.ts\) rejects any) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 217.4 Td (  state-changing request \(POST, PUT, PATCH, DELETE\) that lacks X-Requested-With:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 203.5 Td (  XMLHttpRequest unless the Origin header host strictly matches the request Host /) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 189.6 Td (  X-Forwarded-Host.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 174.8 Td (- Cross-origin forms and simple requests cannot forge custom headers like X-Requested-With) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 160.9 Td (  without CORS preflight approval, resulting in 403.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 146.0 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 131.1 Td (- Sending an authenticated POST /api/documents/access-control/:id/bulk without X-Requested-) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 117.2 Td (  With and without a matching Origin returns 403.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 81.5 m 562 81.5 l S
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 5183 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - THREATS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 3 of 6) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 736.0 Td (T4. Broken Object Level Authorization \(BOLA / IDOR\) & Permission) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 713.2 Td (Escalation) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 695.5 Td (- Attack Vector:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 680.6 Td (1. An unrelated user \(User C\) guesses a DOC-XXXXXXXX identifier owned by User A and calls) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 666.8 Td (   /metadata, /view, /download, /access-control, or DELETE /documents/:documentId.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 651.9 Td (2. A recipient granted only VIEW calls GET /api/documents/:documentId/download directly.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 637.0 Td (3. A recipient whose access was revoked \(REVOKED / NONE\) replays earlier API URLs.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 622.1 Td (4. Opening the Share dialog accidentally preselects or grants default permissions to) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 608.2 Td (   recipients.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 593.4 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 578.5 Td (- Owner-only endpoints \(/api/documents/access-control/*, DELETE /api/documents/:documentId,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 564.6 Td (  DELETE /api/documents/shared-by-me/:documentId\) enforce doc.owner_id === user.userId,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 550.8 Td (  returning 403 otherwise.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 535.9 Td (- GET /api/documents/:documentId/metadata and /view require ownership or an active) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 522.0 Td (  document_permissions row with access_status = 'GRANTED' and permission_type IN \('VIEW',) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 508.1 Td (  'DOWNLOAD'\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 493.2 Td (- GET /api/documents/:documentId/download strictly requires ownership or access_status =) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 479.4 Td (  'GRANTED' AND permission_type = 'DOWNLOAD'; VIEW-only recipients receive 403.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 464.5 Td (- Revoked permissions \(access_status = 'REVOKED' or permission_type = 'NONE'\) are explicitly) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 450.6 Td (  rejected with 403.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 435.8 Td (- DocumentShareModal.tsx initializes all recipients to null \(neither View Only nor Download) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 421.9 Td (  selected\), removes any Revoke option from the share modal, disables Save Permissions until) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 408.0 Td (  at least one explicit selection exists, and sends only explicitly selected recipients to) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 394.1 Td (  /bulk.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 379.2 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 364.4 Td (- User C calling /metadata, /view, /download, /access-control, or DELETE on User A's document) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 350.5 Td (  receives 403.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 335.6 Td (- User B with VIEW receives 200 on /view and 403 on /download.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 320.8 Td (- After User A revokes User B \(NONE\), User B receives 403 on both /view and /download.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 285.0 m 562 285.0 l S
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 253.1 Td (T5. Cross-Tenant Audit Trail Leakage & Parameter Spoofing) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 235.4 Td (- Attack Vector: An authenticated user passes ?userId=... or ?ownerId=... query parameters to) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 221.5 Td (  /api/audit-logs to inspect another user's document activity; views global logs of other) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 207.6 Td (  tenants; sees sensitive 'Password changed' events; or sees a recipient's unrelated login) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 193.8 Td (  session when that recipient logged in only to access a third party's document.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 178.9 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 164.0 Td (- GET /api/audit-logs \(server/routes.ts\) ignores any user/owner query parameters and binds) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 150.1 Td (  strictly to authenticated req.user!.userId.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 135.2 Td (- audit_logs.owner_id \(server/db.ts, server/audit.ts\) records the document owner on document) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 121.4 Td (  events.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 106.5 Td (- The SQL filter returns only:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 84 91.6 Td (1. Events on documents owned by the logged-in user \(COALESCE\(a.owner_id, d.owner_id\) = ?\),) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 84 76.8 Td (2. Account-level events performed by the logged-in user \(a.user_id = ? AND a.document_id IS) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 5026 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - THREATS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 4 of 6) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 84 742.0 Td (   NULL\), and) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 84 727.1 Td (3. A recipient's Logged In event only when correlated via EXISTS / NOT EXISTS to a 'Document) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 84 713.2 Td (   viewed' or 'Document downloaded' event on the logged-in owner's document within that exact) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 84 699.4 Td (   login session \(with no intervening Logged In or Logged Out\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 684.5 Td (- LOWER\(a.action\) != 'password changed' and a.action NOT LIKE 'Access Removed%' are excluded) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 670.6 Td (  at the SQL layer \(and removed from AuditTrailPage.tsx dropdowns\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 655.8 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 640.9 Td (- Passing ?userId=<other> or ?ownerId=<other> to /api/audit-logs still returns only User A's) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 627.0 Td (  scoped logs.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 612.1 Td (- User A sees User B's Document viewed and the correlated Logged In session for User A's file,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 598.2 Td (  does not see User C's unrelated actions, does not see User B's separate login session when) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 584.4 Td (  User B logged in only to view User C's file, and does not see 'Password changed' rows.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 548.6 m 562 548.6 l S
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 516.8 Td (T6. Malicious File Uploads, Path Traversal, Header Injection & Static) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 494.0 Td (Webroot Exposure) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 476.2 Td (- Attack Vector: Uploading executable/active content \(.html, .svg, .js, .sh\) to trigger stored) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 462.4 Td (  XSS; uploading huge files to exhaust disk/memory; MIME-spoofing an HTML file as .pdf; path) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 448.5 Td (  traversal via storage keys \(../../etc/passwd\); HTTP Content-Disposition header injection via) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 434.6 Td (  quotes/newlines in filenames; or reading files directly from static routes.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 419.8 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 404.9 Td (- multer.memoryStorage\(\) limits uploads to 1 file and MAX_FILE_SIZE_BYTES \(25 MB\), returning) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 391.0 Td (  413 on overflow.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 376.1 Td (- validateUploadedFile \(server/storage.ts\) enforces an extension allowlist) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 362.2 Td (  \(ALLOWED_FILE_SPECS\) and verifies the MIME type matches the extension.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 347.4 Td (- Files are stored outside webroot \(storage/private\) under freshly generated ${uuidv4\(\)}.bin) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 333.5 Td (  names with 0o600 file permissions.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 318.6 Td (- resolvePrivatePath enforces /^[a-zA-Z0-9_-]+\\.bin$/ and) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 304.8 Td (  resolved.startsWith\(PRIVATE_STORAGE_DIR + path.sep\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 289.9 Td (- sanitizeDownloadFilename strips ", \\, /, \\r, and \\n before setting Content-Disposition.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 275.0 Td (- /view and /download enforce X-Content-Type-Options: nosniff and Cache-Control: no-store, no-) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 261.1 Td (  cache, must-revalidate, private.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 246.2 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 231.4 Td (- Uploading payload.html returns 400; uploading mismatch.pdf with text/html MIME returns 400.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 216.5 Td (- GET /view and GET /download headers include x-content-type-options: nosniff and cache-) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 202.6 Td (  control: no-store, no-cache, must-revalidate, private.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 187.8 Td (- Direct request to /storage/private/<key>.bin does not expose file bytes \(falls back to SPA) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 173.9 Td (  HTML / non-file response\).) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 138.1 m 562 138.1 l S
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 106.2 Td (T7. SQL Injection & `LIKE` Wildcard Injection) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 88.5 Td (- Attack Vector: Injecting SQL syntax \(' OR 1=1 --\) or SQL LIKE wildcards \(%, _\) into search) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 74.6 Td (  endpoints \(/api/documents/my, /api/documents/shared-by-me-list, /api/documents/shared-with-me,) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 12 0 R >>
+endobj
+14 0 obj
+<< /Length 4442 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - THREATS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 5 of 6) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 742.0 Td (  /api/audit-logs\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 727.1 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 712.2 Td (- Every node:sqlite \(DatabaseSync\) statement uses parameterized ? bindings; zero user strings) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 698.4 Td (  are interpolated into SQL values.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 683.5 Td (- All LIKE search terms pass through escapeLike \(server/routes.ts\), escaping \\, %, and _ with) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 669.6 Td (  ESCAPE '\\\\'.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 654.8 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 639.9 Td (- Querying GET /api/documents/my?search=' OR 1=1 -- and ?search=% returns 200 with zero false-) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 626.0 Td (  positive document matches and no SQL errors.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 590.2 m 562 590.2 l S
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 558.4 Td (T8. Stored XSS & Client-Side View-Only Protection) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 540.6 Td (- Attack Vector: Malicious filenames, usernames, or .txt/.json/.md contents attempt script) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 526.8 Td (  execution in the browser; VIEW-only recipients attempt trivial right-click save/copy inside the) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 512.9 Td (  preview modal.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 498.0 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 483.1 Td (- React JSX renders all document names, usernames, and text/JSON previews) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 469.2 Td (  \(<pre>{textContent}</pre>\) with automatic HTML escaping \(no dangerouslySetInnerHTML\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 454.4 Td (- DocumentViewerModal.tsx renders PDFs via pdfjs-dist onto <canvas> elements inside a select-) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 440.5 Td (  none container with onContextMenu={\(e\) => e.preventDefault\(\)}, and disables right-click) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 426.6 Td (  context menus on VIEW-only images backed by strict server-side 403 enforcement on /download.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 411.8 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 396.9 Td (- Uploading a .txt file containing <script>alert\(1\)</script> and a document named <img src=x) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 383.0 Td (  onerror=alert\(1\)> stores raw text without execution; metadata API returns safe JSON and) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 369.1 Td (  preview serves text/plain with nosniff.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 333.4 m 562 333.4 l S
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 301.5 Td (T9. Ownership Count & Share-State Partition Integrity) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 283.8 Td (- Attack Vector: Documents shared with multiple recipients get counted multiple times in stats,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 269.9 Td (  or a document appears in both My Uploaded Documents and Shared Documents, or a document whose) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 256.0 Td (  shares were all revoked disappears from My Uploaded Documents.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 241.1 Td (- How TrustVault Stops It:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 226.2 Td (- GET /api/dashboard and GET /api/documents/my partition ACTIVE owned documents strictly by) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 212.4 Td (  whether an active GRANTED \(permission_type IN \('VIEW', 'DOWNLOAD'\)\) row exists, using) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 198.5 Td (  COUNT\(DISTINCT d.document_id\) for Shared Documents.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 183.6 Td (- Proof Tests:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 168.8 Td (- Upload 2 docs -> \(myUploadedCount=2, sharedDocumentsCount=0\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 153.9 Td (- Share Doc 1 with 2 recipients -> \(1, 1\) \(no duplicate count\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 139.0 Td (- Revoke 1 recipient -> \(1, 1\); revoke last recipient -> \(2, 0\); re-share -> \(1, 1\).) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 103.2 m 562 103.2 l S
+endstream
+endobj
+15 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 14 0 R >>
+endobj
+16 0 obj
+<< /Length 2339 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - THREATS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 6 of 6) Tj ET
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 733.0 Td (3. Automated Security & Integrity Verification Suite) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 696.9 Td (The following live end-to-end verification run against http://127.0.0.1:3000 \(with) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 682.0 Td (isolated temporary accounts cleaned up afterward\) exercised all controls above:) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 636.6 Td (TEST_UNAUTH_BLOCKED: PASS \(401 on /api/dashboard, /api/documents/my, /api/audit-logs\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 624.0 Td (TEST_WEAK_PASSWORD_REJECTED: PASS \(400\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 611.4 Td (TEST_HTTPONLY_SESSION_COOKIE: PASS \(HttpOnly tv_session set on login\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 598.8 Td (TEST_CSRF_HEADER_ORIGIN_ENFORCED: PASS \(403 without X-Requested-With and Origin\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 586.1 Td (TEST_DISALLOWED_FILE_AND_MIME_BLOCKED: PASS \(400 on .html and mismatched MIME\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 573.5 Td (TEST_IDOR_CROSS_USER_BLOCKED: PASS \(403 on outsider view/download/share/delete\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 560.9 Td (TEST_VIEW_ONLY_DOWNLOAD_BLOCKED: PASS \(200 on /view, 403 on /download\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 548.2 Td (TEST_SECURITY_RESPONSE_HEADERS: PASS \(nosniff + Cache-Control: no-store\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 535.6 Td (TEST_REVOCATION_ENFORCED: PASS \(403 on /view and /download after revoke\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 523.0 Td (TEST_SQLI_LIKE_WILDCARD_SAFE: PASS \(200, 0 false matches\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 510.4 Td (TEST_AUDIT_TENANT_AND_SESSION_ISOLATION: PASS \(parameter spoofing ignored, Password) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 497.8 Td (changed excluded, session-scoped login enforced\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 485.1 Td (TEST_DOCUMENT_COUNT_PARTITION: PASS \(2/0 -> 1/1 -> 1/1 -> 2/0 -> 1/1\)) Tj ET
+BT /F3 8.5 Tf 0.15 0.20 0.28 rg 58 472.5 Td (TEST_PASSWORD_CHANGE_REVOKES_SESSIONS: PASS \(401 on prior cookie\)) Tj ET
+endstream
+endobj
+17 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 16 0 R >>
+endobj
+xref
+0 18
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000155 00000 n 
+0000000225 00000 n 
+0000000300 00000 n 
+0000000368 00000 n 
+0000005038 00000 n 
+0000005184 00000 n 
+0000009823 00000 n 
+0000009969 00000 n 
+0000015205 00000 n 
+0000015353 00000 n 
+0000020432 00000 n 
+0000020580 00000 n 
+0000025075 00000 n 
+0000025223 00000 n 
+0000027615 00000 n 
+trailer
+<< /Size 18 /Root 1 0 R >>
+startxref
+27763
+%%EOF

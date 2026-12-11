@@ -41,7 +41,7 @@ function parsePageFromPath(pathname: string): PageKey | null {
 
 function parseSharedTabFromPath(pathname: string): SharedDocumentsTab {
   const clean = pathname.replace(/\/+$/, '') || '/';
-  return clean === '/shared-by-me' ? 'shared-by-me' : 'shared-with-me';
+  return clean === '/shared-with-me' ? 'shared-with-me' : 'shared-by-me';
 }
 
 function parseAuthFromPath(pathname: string): AuthMode | null {
@@ -50,6 +50,11 @@ function parseAuthFromPath(pathname: string): AuthMode | null {
     ([, p]) => p === clean
   );
   return entry ? entry[0] : null;
+}
+
+interface HistoryEntry {
+  page: PageKey;
+  sharedTab?: SharedDocumentsTab;
 }
 
 export default function App() {
@@ -65,7 +70,7 @@ export default function App() {
   const [sharedFilesTab, setSharedFilesTab] = useState<SharedDocumentsTab>(() => {
     return parseSharedTabFromPath(window.location.pathname);
   });
-  const [pageHistory, setPageHistory] = useState<PageKey[]>([]);
+  const [pageHistory, setPageHistory] = useState<HistoryEntry[]>([]);
 
   const [loggingOut, setLoggingOut] = useState(false);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -154,12 +159,31 @@ export default function App() {
 
   const navigateToPage = useCallback(
     (page: PageKey) => {
+      if (page === 'shared-files') {
+        setSharedFilesTab('shared-by-me');
+        if (activePage === 'shared-files') {
+          window.history.replaceState(
+            { page: 'shared-files', sharedTab: 'shared-by-me' },
+            '',
+            PAGE_PATHS['shared-files']
+          );
+          return;
+        }
+        setPageHistory((prev) => [...prev, { page: activePage, sharedTab: sharedFilesTab }]);
+        setActivePage('shared-files');
+        window.history.pushState(
+          { page: 'shared-files', sharedTab: 'shared-by-me' },
+          '',
+          PAGE_PATHS['shared-files']
+        );
+        return;
+      }
       if (page === activePage) return;
-      setPageHistory((prev) => [...prev, activePage]);
+      setPageHistory((prev) => [...prev, { page: activePage, sharedTab: sharedFilesTab }]);
       setActivePage(page);
       window.history.pushState({ page }, '', PAGE_PATHS[page]);
     },
-    [activePage]
+    [activePage, sharedFilesTab]
   );
 
   const navigateToSharedTab = useCallback(
@@ -167,20 +191,30 @@ export default function App() {
       setSharedFilesTab(tab);
       const targetPath = tab === 'shared-by-me' ? '/shared-by-me' : '/shared-with-me';
       if (activePage !== 'shared-files') {
-        setPageHistory((prev) => [...prev, activePage]);
+        setPageHistory((prev) => [...prev, { page: activePage, sharedTab: sharedFilesTab }]);
         setActivePage('shared-files');
       }
       window.history.pushState({ page: 'shared-files', sharedTab: tab }, '', targetPath);
     },
-    [activePage]
+    [activePage, sharedFilesTab]
   );
 
   const handleBack = useCallback(() => {
     if (pageHistory.length > 0) {
-      const prevPage = pageHistory[pageHistory.length - 1];
+      const prevEntry = pageHistory[pageHistory.length - 1];
       setPageHistory((prev) => prev.slice(0, -1));
-      setActivePage(prevPage);
-      window.history.pushState({ page: prevPage }, '', PAGE_PATHS[prevPage]);
+      setActivePage(prevEntry.page);
+      if (prevEntry.page === 'shared-files') {
+        const prevTab = prevEntry.sharedTab || 'shared-by-me';
+        setSharedFilesTab(prevTab);
+        window.history.pushState(
+          { page: 'shared-files', sharedTab: prevTab },
+          '',
+          prevTab === 'shared-with-me' ? '/shared-with-me' : '/shared-by-me'
+        );
+      } else {
+        window.history.pushState({ page: prevEntry.page }, '', PAGE_PATHS[prevEntry.page]);
+      }
     } else if (activePage !== 'dashboard') {
       setActivePage('dashboard');
       window.history.pushState({ page: 'dashboard' }, '', PAGE_PATHS.dashboard);
@@ -195,6 +229,7 @@ export default function App() {
   const handleAuthSuccess = (authenticatedUser: User) => {
     setUser(authenticatedUser);
     setPageHistory([]);
+    setSharedFilesTab('shared-by-me');
     setActivePage('dashboard');
     window.history.pushState({ page: 'dashboard' }, '', PAGE_PATHS.dashboard);
     setRefreshTrigger((n) => n + 1);
@@ -211,6 +246,7 @@ export default function App() {
       setLoggingOut(false);
       setUser(null);
       setPageHistory([]);
+      setSharedFilesTab('shared-by-me');
       setViewingDocumentId(null);
       setSharingDocument(null);
       setUploadModalOpen(false);
@@ -311,6 +347,7 @@ export default function App() {
             user={user}
             refreshTrigger={refreshTrigger}
             onNavigate={navigateToPage}
+            onNavigateSharedTab={navigateToSharedTab}
             onUploadComplete={() => setRefreshTrigger((n) => n + 1)}
             onNotify={notify}
           />

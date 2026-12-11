@@ -252,7 +252,13 @@ export function MyDocumentsPage({
                 {uploadedDocs.map((doc) => (
                   <tr key={doc.documentId} className="hover:bg-[#F7F9FC]/70 transition-colors">
                     <td className="py-3.5 px-6 font-semibold text-[#1D2939]">
-                      {doc.documentName}
+                      <button
+                        type="button"
+                        onClick={() => onView(doc.documentId)}
+                        className="text-left hover:text-[#537AB5] hover:underline cursor-pointer"
+                      >
+                        {doc.documentName}
+                      </button>
                     </td>
                     <td className="py-3.5 px-4 font-mono-tabular text-xs text-[#667085] whitespace-nowrap">
                       {formatLocalDate(doc.uploadedAt)}

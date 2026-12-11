@@ -42,7 +42,7 @@ const FILTER_OPTIONS: ReadonlyArray<{ key: PermissionFilter; label: string }> = 
 
 export function SharedDocumentsView({
   refreshTrigger,
-  initialTab = 'shared-with-me',
+  initialTab = 'shared-by-me',
   controlledTab,
   onTabChange,
   hideTabSwitcher = false,
@@ -228,19 +228,6 @@ export function SharedDocumentsView({
         <div className="flex flex-wrap items-center gap-2 bg-[#FFFFFF] border border-[#E4E7EC] rounded-xl p-2 w-fit">
           <button
             type="button"
-            onClick={() => setActiveTab('shared-with-me')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              activeTab === 'shared-with-me'
-                ? 'bg-[#6B91C9] text-white shadow-xs'
-                : 'text-[#475467] hover:bg-[#F7F9FC] hover:text-[#1D2939]'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>Shared with Me</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setActiveTab('shared-by-me')}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'shared-by-me'
@@ -250,6 +237,19 @@ export function SharedDocumentsView({
           >
             <FileUser className="w-4 h-4" />
             <span>Shared by Me</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('shared-with-me')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'shared-with-me'
+                ? 'bg-[#6B91C9] text-white shadow-xs'
+                : 'text-[#475467] hover:bg-[#F7F9FC] hover:text-[#1D2939]'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>Shared with Me</span>
           </button>
         </div>
       )}
@@ -412,7 +412,17 @@ export function SharedDocumentsView({
                   {sharedWithMe.map((doc) => (
                     <tr key={doc.documentId} className="hover:bg-[#F7F9FC]/70 transition-colors">
                       <td className="py-3.5 px-6 font-semibold text-[#1D2939]">
-                        {doc.documentName}
+                        {doc.permissionType === 'VIEW' || doc.permissionType === 'DOWNLOAD' ? (
+                          <button
+                            type="button"
+                            onClick={() => onView(doc.documentId)}
+                            className="text-left hover:text-[#537AB5] hover:underline cursor-pointer"
+                          >
+                            {doc.documentName}
+                          </button>
+                        ) : (
+                          <span>{doc.documentName}</span>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-[#344054] whitespace-nowrap">
                         {doc.ownerUsername}
@@ -645,7 +655,13 @@ export function SharedDocumentsView({
                   {sharedByMe.map((share) => (
                     <tr key={share.permissionId} className="hover:bg-[#F7F9FC]/70 transition-colors">
                       <td className="py-3.5 px-6 font-semibold text-[#1D2939]">
-                        {share.documentName}
+                        <button
+                          type="button"
+                          onClick={() => onView(share.documentId)}
+                          className="text-left hover:text-[#537AB5] hover:underline cursor-pointer"
+                        >
+                          {share.documentName}
+                        </button>
                       </td>
                       <td className="py-3.5 px-4 font-medium text-[#344054]">
                         {share.recipientUsername}

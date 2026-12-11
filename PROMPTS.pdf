@@ -1,0 +1,206 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [7 0 R 9 0 R 11 0 R 13 0 R] /Count 4 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+6 0 obj
+<< /Length 3828 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - PROMPTS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 1 of 4) Tj ET
+BT /F2 16 Tf 0.11 0.16 0.22 rg 50 734.0 Td (TrustVault Prompt & Engineering Log \(Where the AI Was) Tj ET
+BT /F2 16 Tf 0.11 0.16 0.22 rg 50 701.0 Td (Wrong & How It Was Fixed\)) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 660.1 Td (This log tracks the actual issues, faulty assumptions, and regressions encountered across) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 645.2 Td (importing, modifying, and hardening TrustVault, along with the corrections made at each) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 630.4 Td (stage.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 593.6 m 562 593.6 l S
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 558.8 Td (1. GitHub Import & Preview Server Configuration) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 516.6 Td (What Went Wrong) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 498.9 Td (1. Blocked External Preview Host: After importing the repository, Vite 8's default host check) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 485.0 Td (   rejected the AI Studio proxy Host header with 403 Forbidden: Blocked request, preventing the) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 471.1 Td (   frontend from loading.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 456.2 Td (2. TypeScript Config Regression \(TS2769\): When updating vite.config.ts, setting allowedHosts: true) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 442.4 Td (   inside defineConfig\(\(\) => \({ ... }\)\) caused TypeScript to widen true to boolean, breaking) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 428.5 Td (   lint_applet \(tsc --noEmit\) because Vite types require true | string[] | undefined.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 413.6 Td (3. Missing Environment Template Key: .env.example did not declare GEMINI_API_KEY, and bun.lock) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 399.8 Td (   remained alongside package-lock.json.) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 364.0 Td (What Was Done About It) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 346.2 Td (- Bound Vite's server middleware in vite.config.ts to host: '0.0.0.0', port: 3000, and typed) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 332.4 Td (  allowedHosts: true as const.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 317.5 Td (- Updated .env.example cleanly with GEMINI_API_KEY= alongside TRUSTVAULT_DB_PATH= and) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 303.6 Td (  TRUSTVAULT_STORAGE_DIR=.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 288.8 Td (- Verified both compile_applet \(vite build\) and lint_applet \(tsc --noEmit\) passed with zero) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 274.9 Td (  errors.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 239.1 m 562 239.1 l S
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 204.2 Td (2. Shared Navigation Routing & Cross-Tenant Audit Trail Leak) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 162.1 Td (What Went Wrong) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 144.4 Td (1. Unscoped Global Audit Trail \(Critical Security Bug\): GET /api/audit-logs had no user or owner) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 130.5 Td (   filter any authenticated user could query and inspect every registered user's audit events) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 116.6 Td (   across the entire platform. In addition, the audit_logs table had no owner_id column to) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 102.8 Td (   associate actions cleanly with document owners.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 87.9 Td (2. Broken Direct Navigation on Shared Icons: Clicking the Shared By Me and Shared With Me icons on) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 74.0 Td (   the My Documents page routed both clicks to /shared-documents, which always opened shared-with-) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 6 0 R >>
+endobj
+8 0 obj
+<< /Length 4997 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - PROMPTS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 2 of 4) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 742.0 Td (   me by default instead of opening the specific view the user clicked.) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 706.2 Td (What Was Done About It) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 688.5 Td (- Migrated audit_logs in server/db.ts to add owner_id TEXT plus idx_audit_owner_id, and wrote an) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 674.6 Td (  automatic backfill migration populating owner_id from documents.owner_id for existing rows.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 659.8 Td (- Updated recordAuditLog \(server/audit.ts\) to resolve and store owner_id whenever documentId is) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 645.9 Td (  provided.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 631.0 Td (- Scoped GET /api/audit-logs strictly to the authenticated session \(req.user!.userId\), ignoring) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 617.1 Td (  any client-supplied user/owner query params.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 602.2 Td (- Added /shared-by-me and /shared-with-me routing in src/App.tsx wired to controlledTab in) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 588.4 Td (  src/components/SharedFilesPage.tsx.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 552.6 m 562 552.6 l S
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 517.8 Td (3. Removing "My Activity", Labeling Shared Icons, Password Events) Tj ET
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 488.5 Td (& Login Correlation) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 446.4 Td (What Went Wrong) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 428.6 Td (1. Incomplete UI Cleanup & Leftover Dead Data: After initially renaming Recent Activity to My) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 414.8 Td (   Activity, removing the section required purging recentActivity not just from JSX in) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 400.9 Td (   DashboardPage.tsx, but also from src/types/index.ts and the GET /api/dashboard SQL response so) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 387.0 Td (   unused data wasn't left in the API payload or state.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 372.1 Td (2. Icon-Only Buttons & Cramped Spacing: The first iteration of the Shared By Me and Shared With Me) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 358.2 Td (   triggers below Upload File rendered small icon-only controls \(14px, gap-2\) without visible text) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 344.4 Td (   labels, making them hard to identify and click.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 329.5 Td (3. Password Changed Still Exposed in Audit Trail: Even when password change was meant to be hidden) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 315.6 Td (   from Audit Trail, 'Password changed' remained in AuditTrailPage.tsx's ACTION_OPTIONS filter) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 301.8 Td (   dropdown and was still returned by GET /api/audit-logs.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 286.9 Td (4. Recipient Login Correlation Dilemma \(Too Little vs. Too Much\):) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 78 272.0 Td (- Initially, excluding a.document_id IS NULL for non-owners hid *all* recipient Logged In) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 78 258.1 Td (  events, so an owner couldn't tell when a recipient logged in before viewing their file.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 78 243.2 Td (- Conversely, blindly showing a recipient's Logged In whenever that recipient happened to) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 78 229.4 Td (  hold *any* shared document from the owner would leak unrelated logins \(for example, if User) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 78 215.5 Td (  B logged in solely to view User C's document, User A shouldn't see that login\).) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 179.8 Td (What Was Done About It) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 162.0 Td (- Removed My Activity / recentActivity completely from DashboardPage.tsx, src/types/index.ts, and) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 148.1 Td (  GET /api/dashboard while preserving all Audit Trail storage and functionality.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 133.2 Td (- Updated src/App.tsx so Shared By Me and Shared With Me render 18px icons with readable labels,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 119.4 Td (  consistent gap-3 horizontal spacing, and gap-3.5 clearance below Upload File.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 104.5 Td (- Removed 'Password changed' from ACTION_OPTIONS in AuditTrailPage.tsx and added LOWER\(a.action\)) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 90.6 Td (  != 'password changed' in GET /api/audit-logs without breaking POST /api/auth/change-password.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 75.8 Td (- Implemented session-bounded SQL correlation in GET /api/audit-logs: a recipient's Logged In row) Tj ET
+endstream
+endobj
+9 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 8 0 R >>
+endobj
+10 0 obj
+<< /Length 4340 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - PROMPTS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 3 of 4) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 742.0 Td (  appears in an owner's Audit Trail only when EXISTS a 'Document viewed' or 'Document downloaded') Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 728.1 Td (  event by that recipient on the owner's document after that login, and NOT EXISTS any) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 714.2 Td (  intervening 'Logged In' or 'Logged Out' separator in between.) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 678.5 m 562 678.5 l S
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 643.6 Td (4. Document Count Partition Bugs & Lingering "No Access") Tj ET
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 614.4 Td (Terminology) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 572.2 Td (What Went Wrong) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 554.5 Td (1. Double-Counting Shared Documents on Dashboard: GET /api/dashboard computed totalUploaded across) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 540.6 Td (   *all* ACTIVE owned documents \(WHERE owner_id = ? AND status = 'ACTIVE'\), so sharing a document) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 526.8 Td (   counted it in both uploaded documents and shared documents.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 511.9 Td (2. Revoked Documents Vanishing From Both Lists: GET /api/documents/my checked AND NOT EXISTS) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 498.0 Td (   \(SELECT 1 FROM document_permissions dp WHERE dp.document_id = d.document_id\). Because revoking) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 484.1 Td (   access keeps a document_permissions row with access_status = 'REVOKED', a document whose access) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 470.2 Td (   was revoked from every recipient was excluded from My Uploaded Documents *and* excluded from) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 456.4 Td (   Shared Documents leaving it orphaned from the counts!) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 441.5 Td (3. Hardcoded "No Access" Labels: Despite switching revoked labels, "No Access" still appeared in) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 427.6 Td (   SharedFilesPage.tsx \(FILTER_OPTIONS, permissionText\), DocumentShareModal.tsx,) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 413.8 Td (   SharedAccessControlPage.tsx, and validation messages in server/routes.ts.) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 378.0 Td (What Was Done About It) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 360.2 Td (- Rewrote both GET /api/dashboard and GET /api/documents/my in server/routes.ts to partition) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 346.4 Td (  active owned documents strictly on active grants:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 331.5 Td (- My Uploaded Documents: NOT EXISTS \(... dp.access_status = 'GRANTED' AND dp.permission_type) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 317.6 Td (  IN \('VIEW', 'DOWNLOAD'\)\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 302.8 Td (- Shared Documents: COUNT\(DISTINCT d.document_id\) where dp.access_status = 'GRANTED' AND) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 288.9 Td (  dp.permission_type IN \('VIEW', 'DOWNLOAD'\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 274.0 Td (- Now, unshared docs and fully-revoked docs count strictly in My Uploaded Documents, and) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 72 260.1 Td (  shared docs \(even with multiple recipients\) count once in Shared Documents.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 245.2 Td (- Updated MyDocumentsPage.tsx to display dynamic counts \(My Uploaded Documents \(N\)   Shared) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 231.4 Td (  Documents: M\) from the database.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 216.5 Td (- Audited the entire codebase with grep and removed every visible occurrence of "No Access") Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 202.6 Td (  \(replacing status displays with 'Revoked' and removing the 'NONE' filter chip from) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 188.8 Td (  SharedFilesPage.tsx\).) Tj ET
+0.85 0.87 0.90 RG 0.6 w 50 153.0 m 562 153.0 l S
+BT /F2 13 Tf 0.11 0.16 0.22 rg 50 118.1 Td (5. Share Modal Preselection & Revoke Option Removal) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 76.0 Td (What Went Wrong) Tj ET
+endstream
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 10 0 R >>
+endobj
+12 0 obj
+<< /Length 2084 >>
+stream
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 766 Td (TrustVault Documentation - PROMPTS.md) Tj ET
+0.85 0.87 0.90 RG 0.5 w 50 760 m 562 760 l S
+0.85 0.87 0.90 RG 0.5 w 50 42 m 562 42 l S
+BT /F1 8 Tf 0.45 0.48 0.54 rg 50 30 Td (Page 4 of 4) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 50 742.0 Td (In src/components/DocumentShareModal.tsx, the initial implementation:) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 726.1 Td (1. Rendered a third Revoke option \(NONE\) inside the Share modal alongside View Only and Download.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 711.2 Td (2. Pre-populated selectedPermissions from existing GRANTED/NONE state \(effectively preselecting) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 697.4 Td (   'NONE' for unshared users\).) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 682.5 Td (3. Sent untouched recipients in the /bulk save payload.) Tj ET
+BT /F2 11 Tf 0.11 0.16 0.22 rg 50 646.8 Td (What Was Done About It) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 629.0 Td (- Removed the Revoke button/option entirely from DocumentShareModal.tsx, leaving only View Only) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 615.1 Td (  \(VIEW\) and Download \(DOWNLOAD\), while keeping owner revocation intact in) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 601.2 Td (  SharedAccessControlPage.tsx and DELETE /api/documents/shared-by-me/:documentId.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 586.4 Td (- Initialized selectedPermissions[userId] = null for every registered user so neither option is) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 572.5 Td (  preselected by default, with toggle-off support on re-click and clear visual highlights) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 558.6 Td (  \(ring-1\) for active selections.) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 543.8 Td (- Disabled Save Permissions whenever selectedCount === 0 and filtered the /bulk POST payload to) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 529.9 Td (  include only recipients where the owner explicitly chose 'VIEW' or 'DOWNLOAD' preventing) Tj ET
+BT /F1 9.5 Tf 0.20 0.25 0.33 rg 60 516.0 Td (  accidental default grants.) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> /Contents 12 0 R >>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000141 00000 n 
+0000000211 00000 n 
+0000000286 00000 n 
+0000000354 00000 n 
+0000004234 00000 n 
+0000004380 00000 n 
+0000009429 00000 n 
+0000009575 00000 n 
+0000013968 00000 n 
+0000014116 00000 n 
+0000016253 00000 n 
+trailer
+<< /Size 14 /Root 1 0 R >>
+startxref
+16401
+%%EOF

@@ -8,11 +8,13 @@ import {
 import { ApiError, apiRequest } from '../lib/api';
 import type { DashboardData, PageKey, User } from '../types';
 import { DocumentUploadPanel } from './DocumentUploadPanel';
+import type { SharedDocumentsTab } from './SharedFilesPage';
 
 interface DashboardPageProps {
   user: User;
   refreshTrigger: number;
   onNavigate: (page: PageKey) => void;
+  onNavigateSharedTab: (tab: SharedDocumentsTab) => void;
   onUploadComplete: () => void;
   onNotify: (type: 'success' | 'error', title: string, message?: string) => void;
 }
@@ -21,6 +23,7 @@ export function DashboardPage({
   user,
   refreshTrigger,
   onNavigate,
+  onNavigateSharedTab,
   onUploadComplete,
   onNotify,
 }: DashboardPageProps) {
@@ -100,10 +103,10 @@ export function DashboardPage({
             </span>
             <button
               type="button"
-              onClick={() => onNavigate('shared-files')}
+              onClick={() => onNavigateSharedTab('shared-by-me')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#537AB5] hover:underline cursor-pointer"
             >
-              <span>Open Shared Documents</span>
+              <span>Open Shared by Me Documents</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -120,10 +123,10 @@ export function DashboardPage({
             </span>
             <button
               type="button"
-              onClick={() => onNavigate('shared-files')}
+              onClick={() => onNavigateSharedTab('shared-with-me')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#537AB5] hover:underline cursor-pointer"
             >
-              <span>View Shared Documents</span>
+              <span>Open Shared by Me Documents</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
