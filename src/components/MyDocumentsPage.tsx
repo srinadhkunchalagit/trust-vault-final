@@ -229,12 +229,16 @@ export function MyDocumentsPage({
             <p className="mt-3 text-sm font-semibold text-[#1D2939]">
               {uploadedSearch.trim()
                 ? 'No matching uploaded documents found'
-                : 'No unshared uploaded documents'}
+                : sharedDocumentsCount > 0
+                  ? 'No unshared uploaded documents'
+                  : 'No documents uploaded yet.'}
             </p>
             <p className="mt-1 text-xs text-[#667085]">
               {uploadedSearch.trim()
                 ? 'Clear the search field to restore all unshared uploaded documents.'
-                : 'Upload a document using the Upload File icon above or from the Dashboard.'}
+                : sharedDocumentsCount > 0
+                  ? 'All of your uploaded documents are currently shared.'
+                  : 'Upload a document using the Upload File button above or from the Dashboard.'}
             </p>
           </div>
         ) : (

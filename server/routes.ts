@@ -1,9 +1,17 @@
 import crypto from 'crypto';
 import path from 'path';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import multer from 'multer';
 import { v4 as uuidv4 } from 'uuid';
+import {
+  auditLogs,
+  documentPermissions,
+  documents,
+  sessions,
+  users,
+} from '../src/db/schema.ts';
 import { recordAuditLog } from './audit.ts';
 import {
   type AuthenticatedRequest,
@@ -12,7 +20,6 @@ import {
   hashPassword,
   lookupSession,
   requireAuth,
-  revokeAllUserSessions,
   revokeSession,
   SESSION_COOKIE_NAME,
   setSessionCookie,
@@ -20,7 +27,7 @@ import {
   validateUsername,
   verifyPassword,
 } from './auth.ts';
-import { db, nowUtcIso, withTransaction } from './db.ts';
+import { db, nowUtcIso, pool, withTransaction } from './db.ts';
 import {
   ALLOWED_FILE_SPECS,
   deletePrivateFile,
@@ -35,11 +42,15 @@ function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-function generateDocumentId(): string {
+async function generateDocumentId(): Promise<string> {
   for (let i = 0; i < 5; i++) {
     const candidate = `DOC-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
-    const existing = db.prepare('SELECT 1 FROM documents WHERE document_id = ?').get(candidate);
-    if (!existing) return candidate;
+    const existing = await db
+      .select({ documentId: documents.documentId })
+      .from(documents)
+      .where(eq(documents.documentId, candidate))
+      .limit(1);
+    if (existing.length === 0) return candidate;
   }
   return `DOC-${uuidv4().slice(0, 8).toUpperCase()}`;
 }
@@ -48,6 +59,15 @@ function isPreviewableExtension(originalFileName: string): boolean {
   const ext = path.extname(originalFileName || '').toLowerCase();
   const spec = ALLOWED_FILE_SPECS.find((item) => item.ext === ext);
   return Boolean(spec?.previewable);
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'code' in err &&
+    (err as { code?: unknown }).code === '23505'
+  );
 }
 
 const uploadMiddleware = multer({
@@ -84,10 +104,12 @@ export function createApiRouter(): express.Router {
       const username = usernameCheck.value;
       const usernameLower = username.toLowerCase();
 
-      const existing = db
-        .prepare('SELECT user_id FROM users WHERE username_lower = ?')
-        .get(usernameLower);
-      if (existing) {
+      const existing = await db
+        .select({ userId: users.userId })
+        .from(users)
+        .where(eq(users.usernameLower, usernameLower))
+        .limit(1);
+      if (existing.length > 0) {
         res.status(409).json({ error: 'This user name already exists' });
         return;
       }
@@ -109,19 +131,25 @@ export function createApiRouter(): express.Router {
       const userId = uuidv4();
       const createdAt = nowUtcIso();
 
-      withTransaction(() => {
-        db.prepare(`
-          INSERT INTO users (user_id, username, username_lower, password_hash, created_at)
-          VALUES (?, ?, ?, ?, ?)
-        `).run(userId, username, usernameLower, passwordHash, createdAt);
-
-        recordAuditLog({
+      await withTransaction(async (tx) => {
+        await tx.insert(users).values({
           userId,
           username,
-          action: 'Registered In',
-          documentId: null,
-          documentName: null,
+          usernameLower,
+          passwordHash,
+          createdAt,
         });
+
+        await recordAuditLog(
+          {
+            userId,
+            username,
+            action: 'Registered In',
+            documentId: null,
+            documentName: null,
+          },
+          tx
+        );
       });
 
       res.status(201).json({
@@ -129,8 +157,7 @@ export function createApiRouter(): express.Router {
         message: 'Account registered successfully. You can now log in with your credentials.',
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : '';
-      if (message.includes('UNIQUE')) {
+      if (isPgUniqueViolation(err)) {
         res.status(409).json({ error: 'This user name already exists' });
         return;
       }
@@ -148,32 +175,34 @@ export function createApiRouter(): express.Router {
       }
 
       const usernameLower = rawUsername.trim().toLowerCase();
-      const user = db
-        .prepare(`
-          SELECT user_id, username, password_hash, created_at
-          FROM users
-          WHERE username_lower = ?
-        `)
-        .get(usernameLower) as
-        | { user_id: string; username: string; password_hash: string; created_at: string }
-        | undefined;
+      const rows = await db
+        .select({
+          userId: users.userId,
+          username: users.username,
+          passwordHash: users.passwordHash,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(eq(users.usernameLower, usernameLower))
+        .limit(1);
 
+      const user = rows[0];
       if (!user) {
         res.status(401).json({ error: 'Invalid username or password.' });
         return;
       }
 
-      const passwordMatches = await verifyPassword(password, user.password_hash);
+      const passwordMatches = await verifyPassword(password, user.passwordHash);
       if (!passwordMatches) {
         res.status(401).json({ error: 'Invalid username or password.' });
         return;
       }
 
-      const session = createSession(user.user_id);
+      const session = await createSession(user.userId);
       setSessionCookie(req, res, session.token);
 
-      recordAuditLog({
-        userId: user.user_id,
+      await recordAuditLog({
+        userId: user.userId,
         username: user.username,
         action: 'Logged In',
         documentId: null,
@@ -182,9 +211,9 @@ export function createApiRouter(): express.Router {
 
       res.json({
         user: {
-          userId: user.user_id,
+          userId: user.userId,
           username: user.username,
-          createdAt: user.created_at,
+          createdAt: user.createdAt,
         },
       });
     } catch (err) {
@@ -207,22 +236,23 @@ export function createApiRouter(): express.Router {
       }
 
       const usernameLower = rawUsername.trim().toLowerCase();
-      const user = db
-        .prepare(`
-          SELECT user_id, username, password_hash
-          FROM users
-          WHERE username_lower = ?
-        `)
-        .get(usernameLower) as
-        | { user_id: string; username: string; password_hash: string }
-        | undefined;
+      const rows = await db
+        .select({
+          userId: users.userId,
+          username: users.username,
+          passwordHash: users.passwordHash,
+        })
+        .from(users)
+        .where(eq(users.usernameLower, usernameLower))
+        .limit(1);
 
+      const user = rows[0];
       if (!user) {
         res.status(401).json({ error: 'Invalid username or current password.' });
         return;
       }
 
-      const matches = await verifyPassword(currentPassword, user.password_hash);
+      const matches = await verifyPassword(currentPassword, user.passwordHash);
       if (!matches) {
         res.status(401).json({ error: 'Current password is incorrect.' });
         return;
@@ -247,23 +277,29 @@ export function createApiRouter(): express.Router {
       }
 
       const newHash = await hashPassword(newPassword);
+      const revokedAt = nowUtcIso();
 
-      withTransaction(() => {
-        db.prepare(`
-          UPDATE users
-          SET password_hash = ?
-          WHERE user_id = ?
-        `).run(newHash, user.user_id);
+      await withTransaction(async (tx) => {
+        await tx
+          .update(users)
+          .set({ passwordHash: newHash })
+          .where(eq(users.userId, user.userId));
 
-        revokeAllUserSessions(user.user_id);
+        await tx
+          .update(sessions)
+          .set({ revokedAt })
+          .where(and(eq(sessions.userId, user.userId), isNull(sessions.revokedAt)));
 
-        recordAuditLog({
-          userId: user.user_id,
-          username: user.username,
-          action: 'Password changed',
-          documentId: null,
-          documentName: null,
-        });
+        await recordAuditLog(
+          {
+            userId: user.userId,
+            username: user.username,
+            action: 'Password changed',
+            documentId: null,
+            documentName: null,
+          },
+          tx
+        );
       });
 
       clearSessionCookie(req, res);
@@ -277,14 +313,14 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.post('/auth/logout', (req: AuthenticatedRequest, res) => {
+  router.post('/auth/logout', async (req: AuthenticatedRequest, res) => {
     try {
       const token = req.cookies?.[SESSION_COOKIE_NAME];
       if (token) {
-        const user = lookupSession(token);
-        revokeSession(token);
+        const user = await lookupSession(token);
+        await revokeSession(token);
         if (user) {
-          recordAuditLog({
+          await recordAuditLog({
             userId: user.userId,
             username: user.username,
             action: 'Logged Out',
@@ -308,55 +344,58 @@ export function createApiRouter(): express.Router {
 
   // ---------------- DASHBOARD ROUTE ----------------
 
-  router.get('/dashboard', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/dashboard', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const userId = req.user!.userId;
 
-      const uploadedRow = db
-        .prepare(`
-          SELECT COUNT(*) as count
-          FROM documents d
-          WHERE d.owner_id = ?
-            AND d.status = 'ACTIVE'
-            AND NOT EXISTS (
-              SELECT 1
-              FROM document_permissions dp
-              WHERE dp.document_id = d.document_id
-                AND dp.access_status = 'GRANTED'
-                AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
-            )
-        `)
-        .get(userId) as { count: number };
-
-      const sharedByUserRow = db
-        .prepare(`
-          SELECT COUNT(DISTINCT d.document_id) as count
-          FROM documents d
-          JOIN document_permissions dp ON dp.document_id = d.document_id
-          WHERE d.owner_id = ?
-            AND d.status = 'ACTIVE'
-            AND dp.access_status = 'GRANTED'
-            AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
-        `)
-        .get(userId) as { count: number };
-
-      const sharedWithUserRow = db
-        .prepare(`
-          SELECT COUNT(*) as count
-          FROM document_permissions dp
-          JOIN documents d ON d.document_id = dp.document_id
-          WHERE dp.recipient_id = ?
-            AND d.status = 'ACTIVE'
-            AND dp.access_status = 'GRANTED'
-            AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
-        `)
-        .get(userId) as { count: number };
+      const [uploadedRes, sharedByUserRes, sharedWithUserRes] = await Promise.all([
+        pool.query<{ count: number }>(
+          `
+            SELECT COUNT(*)::int AS count
+            FROM documents d
+            WHERE d.owner_id = $1
+              AND d.status = 'ACTIVE'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM document_permissions dp
+                WHERE dp.document_id = d.document_id
+                  AND dp.access_status = 'GRANTED'
+                  AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+              )
+          `,
+          [userId]
+        ),
+        pool.query<{ count: number }>(
+          `
+            SELECT COUNT(DISTINCT d.document_id)::int AS count
+            FROM documents d
+            JOIN document_permissions dp ON dp.document_id = d.document_id
+            WHERE d.owner_id = $1
+              AND d.status = 'ACTIVE'
+              AND dp.access_status = 'GRANTED'
+              AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+          `,
+          [userId]
+        ),
+        pool.query<{ count: number }>(
+          `
+            SELECT COUNT(*)::int AS count
+            FROM document_permissions dp
+            JOIN documents d ON d.document_id = dp.document_id
+            WHERE dp.recipient_id = $1
+              AND d.status = 'ACTIVE'
+              AND dp.access_status = 'GRANTED'
+              AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+          `,
+          [userId]
+        ),
+      ]);
 
       res.json({
         stats: {
-          totalUploaded: uploadedRow.count,
-          totalSharedByMe: sharedByUserRow.count,
-          totalSharedWithMe: sharedWithUserRow.count,
+          totalUploaded: Number(uploadedRes.rows[0]?.count ?? 0),
+          totalSharedByMe: Number(sharedByUserRes.rows[0]?.count ?? 0),
+          totalSharedWithMe: Number(sharedWithUserRes.rows[0]?.count ?? 0),
         },
       });
     } catch (err) {
@@ -388,7 +427,6 @@ export function createApiRouter(): express.Router {
       });
     },
     async (req: AuthenticatedRequest, res) => {
-      let savedStorageKey: string | null = null;
       try {
         const user = req.user!;
         const file = req.file;
@@ -417,36 +455,37 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        savedStorageKey = await savePrivateFile(file.buffer);
-        const documentId = generateDocumentId();
+        const documentId = await generateDocumentId();
         const uploadedAt = nowUtcIso();
 
-        withTransaction(() => {
-          db.prepare(`
-            INSERT INTO documents (
-              document_id, owner_id, document_name, original_file_name,
-              storage_key, file_type, mime_type, file_size, uploaded_at, deleted_at, status
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'ACTIVE')
-          `).run(
-            documentId,
-            user.userId,
-            finalDocName,
-            file.originalname,
-            savedStorageKey!,
-            validation.fileType,
-            validation.canonicalMime,
-            file.size,
-            uploadedAt
-          );
+        await withTransaction(async (tx) => {
+          const storageKey = await savePrivateFile(file.buffer, tx);
 
-          recordAuditLog({
-            userId: user.userId,
-            username: user.username,
-            action: 'Document uploaded',
+          await tx.insert(documents).values({
             documentId,
+            ownerId: user.userId,
             documentName: finalDocName,
+            originalFileName: file.originalname,
+            storageKey,
+            fileType: validation.fileType,
+            mimeType: validation.canonicalMime,
+            fileSize: file.size,
+            uploadedAt,
+            deletedAt: null,
+            status: 'ACTIVE',
           });
+
+          await recordAuditLog(
+            {
+              userId: user.userId,
+              username: user.username,
+              action: 'Document uploaded',
+              documentId,
+              documentName: finalDocName,
+              ownerId: user.userId,
+            },
+            tx
+          );
         });
 
         res.status(201).json({
@@ -460,13 +499,6 @@ export function createApiRouter(): express.Router {
           },
         });
       } catch (err) {
-        if (savedStorageKey) {
-          try {
-            await deletePrivateFile(savedStorageKey);
-          } catch {
-            // Ignore cleanup errors
-          }
-        }
         console.error('Upload error:', err);
         res.status(500).json({ error: 'Document upload failed. Please try again.' });
       }
@@ -475,7 +507,7 @@ export function createApiRouter(): express.Router {
 
   // ---------------- MY DOCUMENTS & FILTERS ----------------
 
-  router.get('/documents/my', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/my', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -483,85 +515,88 @@ export function createApiRouter(): express.Router {
       const params: Array<string> = [user.userId];
       let searchSql = '';
       if (search) {
-        searchSql = ` AND LOWER(d.document_name) LIKE LOWER(?) ESCAPE '\\'`;
         params.push(`%${escapeLike(search)}%`);
+        searchSql = ` AND LOWER(d.document_name) LIKE LOWER($${params.length}) ESCAPE '\\'`;
       }
 
-      const rows = db
-        .prepare(`
-          SELECT
-            d.document_id,
-            d.document_name,
-            d.original_file_name,
-            d.file_type,
-            d.mime_type,
-            d.file_size,
-            d.uploaded_at
-          FROM documents d
-          WHERE d.owner_id = ?
-            AND d.status = 'ACTIVE'
-            AND NOT EXISTS (
-              SELECT 1
-              FROM document_permissions dp
-              WHERE dp.document_id = d.document_id
-                AND dp.access_status = 'GRANTED'
-                AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
-            )
-            ${searchSql}
-          ORDER BY d.uploaded_at DESC
-        `)
-        .all(...params) as Array<{
-        document_id: string;
-        document_name: string;
-        original_file_name: string;
-        file_type: string;
-        mime_type: string;
-        file_size: number;
-        uploaded_at: string;
-      }>;
-
-      const myUploadedCountRow = db
-        .prepare(`
-          SELECT COUNT(*) as count
-          FROM documents d
-          WHERE d.owner_id = ?
-            AND d.status = 'ACTIVE'
-            AND NOT EXISTS (
-              SELECT 1
-              FROM document_permissions dp
-              WHERE dp.document_id = d.document_id
-                AND dp.access_status = 'GRANTED'
-                AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
-            )
-        `)
-        .get(user.userId) as { count: number };
-
-      const sharedDocumentsCountRow = db
-        .prepare(`
-          SELECT COUNT(DISTINCT d.document_id) as count
-          FROM documents d
-          JOIN document_permissions dp ON dp.document_id = d.document_id
-          WHERE d.owner_id = ?
-            AND d.status = 'ACTIVE'
-            AND dp.access_status = 'GRANTED'
-            AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
-        `)
-        .get(user.userId) as { count: number };
+      const [docsRes, myUploadedCountRes, sharedDocumentsCountRes] = await Promise.all([
+        pool.query<{
+          document_id: string;
+          document_name: string;
+          original_file_name: string;
+          file_type: string;
+          mime_type: string;
+          file_size: number;
+          uploaded_at: string;
+        }>(
+          `
+            SELECT
+              d.document_id,
+              d.document_name,
+              d.original_file_name,
+              d.file_type,
+              d.mime_type,
+              d.file_size,
+              d.uploaded_at
+            FROM documents d
+            WHERE d.owner_id = $1
+              AND d.status = 'ACTIVE'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM document_permissions dp
+                WHERE dp.document_id = d.document_id
+                  AND dp.access_status = 'GRANTED'
+                  AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+              )
+              ${searchSql}
+            ORDER BY d.uploaded_at DESC
+          `,
+          params
+        ),
+        pool.query<{ count: number }>(
+          `
+            SELECT COUNT(*)::int AS count
+            FROM documents d
+            WHERE d.owner_id = $1
+              AND d.status = 'ACTIVE'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM document_permissions dp
+                WHERE dp.document_id = d.document_id
+                  AND dp.access_status = 'GRANTED'
+                  AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+              )
+          `,
+          [user.userId]
+        ),
+        pool.query<{ count: number }>(
+          `
+            SELECT COUNT(DISTINCT d.document_id)::int AS count
+            FROM documents d
+            JOIN document_permissions dp ON dp.document_id = d.document_id
+            WHERE d.owner_id = $1
+              AND d.status = 'ACTIVE'
+              AND dp.access_status = 'GRANTED'
+              AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+          `,
+          [user.userId]
+        ),
+      ]);
 
       res.json({
-        documents: rows.map((row) => ({
+        documents: docsRes.rows.map((row) => ({
           documentId: row.document_id,
           documentName: row.document_name,
           originalFileName: row.original_file_name,
           fileType: row.file_type,
           mimeType: row.mime_type,
-          fileSize: row.file_size,
+          fileSize: Number(row.file_size),
           uploadedAt: row.uploaded_at,
           previewable: isPreviewableExtension(row.original_file_name),
         })),
         counts: {
-          myUploadedCount: myUploadedCountRow.count,
-          sharedDocumentsCount: sharedDocumentsCountRow.count,
+          myUploadedCount: Number(myUploadedCountRes.rows[0]?.count ?? 0),
+          sharedDocumentsCount: Number(sharedDocumentsCountRes.rows[0]?.count ?? 0),
         },
       });
     } catch (err) {
@@ -571,43 +606,44 @@ export function createApiRouter(): express.Router {
   });
 
   // Deduplicated permission view for My Documents filters (View Only, Download Only, Revoked)
-  router.get('/documents/my-shared-permissions', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/my-shared-permissions', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const permissionFilter =
         typeof req.query.permission === 'string' ? req.query.permission.toUpperCase() : 'VIEW';
 
       if (permissionFilter === 'VIEW' || permissionFilter === 'DOWNLOAD') {
-        const rows = db
-          .prepare(`
-            SELECT
-              d.document_id,
-              d.document_name,
-              d.original_file_name,
-              d.file_type,
-              GROUP_CONCAT(u.username, ', ') as recipients,
-              MAX(COALESCE(dp.granted_at, dp.updated_at)) as shared_date
-            FROM documents d
-            JOIN document_permissions dp ON dp.document_id = d.document_id
-            JOIN users u ON u.user_id = dp.recipient_id
-            WHERE d.owner_id = ?
-              AND d.status = 'ACTIVE'
-              AND dp.access_status = 'GRANTED'
-              AND dp.permission_type = ?
-            GROUP BY d.document_id
-            ORDER BY shared_date DESC
-          `)
-          .all(user.userId, permissionFilter) as Array<{
+        const result = await pool.query<{
           document_id: string;
           document_name: string;
           original_file_name: string;
           file_type: string;
           recipients: string;
           shared_date: string;
-        }>;
+        }>(
+          `
+            SELECT
+              d.document_id,
+              d.document_name,
+              d.original_file_name,
+              d.file_type,
+              STRING_AGG(u.username, ', ' ORDER BY u.username_lower ASC) AS recipients,
+              MAX(COALESCE(dp.granted_at, dp.updated_at)) AS shared_date
+            FROM documents d
+            JOIN document_permissions dp ON dp.document_id = d.document_id
+            JOIN users u ON u.user_id = dp.recipient_id
+            WHERE d.owner_id = $1
+              AND d.status = 'ACTIVE'
+              AND dp.access_status = 'GRANTED'
+              AND dp.permission_type = $2
+            GROUP BY d.document_id, d.document_name, d.original_file_name, d.file_type
+            ORDER BY shared_date DESC
+          `,
+          [user.userId, permissionFilter]
+        );
 
         res.json({
-          items: rows.map((row) => ({
+          items: result.rows.map((row) => ({
             documentId: row.document_id,
             documentName: row.document_name,
             fileType: row.file_type,
@@ -621,45 +657,7 @@ export function createApiRouter(): express.Router {
       }
 
       // Filter: NONE (Revoked) — show documents with revoked/none permissions or zero active shares, deduplicated per document
-      const rows = db
-        .prepare(`
-          SELECT
-            d.document_id,
-            d.document_name,
-            d.original_file_name,
-            d.file_type,
-            d.uploaded_at,
-            GROUP_CONCAT(
-              CASE
-                WHEN dp.permission_id IS NOT NULL AND (dp.access_status = 'REVOKED' OR dp.permission_type = 'NONE')
-                THEN u.username
-                ELSE NULL
-              END,
-              ', '
-            ) as revoked_recipients,
-            MAX(
-              CASE
-                WHEN dp.permission_id IS NOT NULL AND (dp.access_status = 'REVOKED' OR dp.permission_type = 'NONE')
-                THEN COALESCE(dp.revoked_at, dp.updated_at)
-                ELSE NULL
-              END
-            ) as latest_revoked_date,
-            SUM(
-              CASE
-                WHEN dp.access_status = 'GRANTED' AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
-                THEN 1
-                ELSE 0
-              END
-            ) as active_grants
-          FROM documents d
-          LEFT JOIN document_permissions dp ON dp.document_id = d.document_id
-          LEFT JOIN users u ON u.user_id = dp.recipient_id
-          WHERE d.owner_id = ? AND d.status = 'ACTIVE'
-          GROUP BY d.document_id
-          HAVING revoked_recipients IS NOT NULL OR active_grants = 0
-          ORDER BY COALESCE(latest_revoked_date, d.uploaded_at) DESC
-        `)
-        .all(user.userId) as Array<{
+      const result = await pool.query<{
         document_id: string;
         document_name: string;
         original_file_name: string;
@@ -668,10 +666,51 @@ export function createApiRouter(): express.Router {
         revoked_recipients: string | null;
         latest_revoked_date: string | null;
         active_grants: number;
-      }>;
+      }>(
+        `
+          SELECT * FROM (
+            SELECT
+              d.document_id,
+              d.document_name,
+              d.original_file_name,
+              d.file_type,
+              d.uploaded_at,
+              STRING_AGG(
+                CASE
+                  WHEN dp.permission_id IS NOT NULL AND (dp.access_status = 'REVOKED' OR dp.permission_type = 'NONE')
+                  THEN u.username
+                  ELSE NULL
+                END,
+                ', '
+              ) AS revoked_recipients,
+              MAX(
+                CASE
+                  WHEN dp.permission_id IS NOT NULL AND (dp.access_status = 'REVOKED' OR dp.permission_type = 'NONE')
+                  THEN COALESCE(dp.revoked_at, dp.updated_at)
+                  ELSE NULL
+                END
+              ) AS latest_revoked_date,
+              SUM(
+                CASE
+                  WHEN dp.access_status = 'GRANTED' AND dp.permission_type IN ('VIEW', 'DOWNLOAD')
+                  THEN 1
+                  ELSE 0
+                END
+              )::int AS active_grants
+            FROM documents d
+            LEFT JOIN document_permissions dp ON dp.document_id = d.document_id
+            LEFT JOIN users u ON u.user_id = dp.recipient_id
+            WHERE d.owner_id = $1 AND d.status = 'ACTIVE'
+            GROUP BY d.document_id, d.document_name, d.original_file_name, d.file_type, d.uploaded_at
+          ) sub
+          WHERE sub.revoked_recipients IS NOT NULL OR sub.active_grants = 0
+          ORDER BY COALESCE(sub.latest_revoked_date, sub.uploaded_at) DESC
+        `,
+        [user.userId]
+      );
 
       res.json({
-        items: rows.map((row) => ({
+        items: result.rows.map((row) => ({
           documentId: row.document_id,
           documentName: row.document_name,
           fileType: row.file_type,
@@ -688,7 +727,7 @@ export function createApiRouter(): express.Router {
   });
 
   // Shared documents shown on My Documents (deduplicated Shared by Me + Shared with Me) with permission & search filters
-  router.get('/documents/my-shared', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/my-shared', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const permissionFilter =
@@ -712,88 +751,93 @@ export function createApiRouter(): express.Router {
 
       const byMeParams: Array<string> = [user.userId];
       const withMeParams: Array<string> = [user.userId, user.userId];
-      let searchWhere = '';
+      let byMeSearchWhere = '';
+      let withMeSearchWhere = '';
       if (search) {
         const pattern = `%${escapeLike(search)}%`;
-        searchWhere = ` AND LOWER(d.document_name) LIKE LOWER(?) ESCAPE '\\'`;
         byMeParams.push(pattern);
+        byMeSearchWhere = ` AND LOWER(d.document_name) LIKE LOWER($${byMeParams.length}) ESCAPE '\\'`;
         withMeParams.push(pattern);
+        withMeSearchWhere = ` AND LOWER(d.document_name) LIKE LOWER($${withMeParams.length}) ESCAPE '\\'`;
       }
 
-      const sharedByMeRows = db
-        .prepare(`
-          SELECT
-            d.document_id,
-            d.document_name,
-            d.original_file_name,
-            d.file_type,
-            GROUP_CONCAT(u.username, ', ') as recipients,
-            COUNT(DISTINCT CASE
-              WHEN dp.access_status = 'GRANTED' AND dp.permission_type IN ('VIEW', 'DOWNLOAD') THEN dp.permission_type
-              ELSE 'NONE'
-            END) as distinct_perm_count,
-            MIN(CASE
-              WHEN dp.access_status = 'GRANTED' AND dp.permission_type IN ('VIEW', 'DOWNLOAD') THEN dp.permission_type
-              ELSE 'NONE'
-            END) as single_perm,
-            MAX(COALESCE(dp.granted_at, dp.updated_at)) as shared_date
-          FROM documents d
-          JOIN document_permissions dp ON dp.document_id = d.document_id
-          JOIN users u ON u.user_id = dp.recipient_id
-          WHERE d.owner_id = ?
-            AND d.status = 'ACTIVE'
-            ${permWhere}
-            ${searchWhere}
-          GROUP BY d.document_id
-          ORDER BY shared_date DESC
-        `)
-        .all(...byMeParams) as Array<{
-        document_id: string;
-        document_name: string;
-        original_file_name: string;
-        file_type: string;
-        recipients: string;
-        distinct_perm_count: number;
-        single_perm: 'VIEW' | 'DOWNLOAD' | 'NONE';
-        shared_date: string;
-      }>;
-
-      const sharedWithMeRows = db
-        .prepare(`
-          SELECT
-            d.document_id,
-            d.document_name,
-            d.original_file_name,
-            d.file_type,
-            owner_u.username as owner_username,
-            dp.permission_type,
-            dp.access_status,
-            COALESCE(dp.granted_at, dp.updated_at) as shared_date
-          FROM document_permissions dp
-          JOIN documents d ON d.document_id = dp.document_id
-          JOIN users owner_u ON owner_u.user_id = d.owner_id
-          WHERE dp.recipient_id = ?
-            AND d.owner_id != ?
-            AND d.status = 'ACTIVE'
-            ${permWhere}
-            ${searchWhere}
-          ORDER BY shared_date DESC
-        `)
-        .all(...withMeParams) as Array<{
-        document_id: string;
-        document_name: string;
-        original_file_name: string;
-        file_type: string;
-        owner_username: string;
-        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
-        access_status: 'GRANTED' | 'REVOKED';
-        shared_date: string;
-      }>;
+      const [sharedByMeRes, sharedWithMeRes] = await Promise.all([
+        pool.query<{
+          document_id: string;
+          document_name: string;
+          original_file_name: string;
+          file_type: string;
+          recipients: string;
+          distinct_perm_count: number;
+          single_perm: 'VIEW' | 'DOWNLOAD' | 'NONE';
+          shared_date: string;
+        }>(
+          `
+            SELECT
+              d.document_id,
+              d.document_name,
+              d.original_file_name,
+              d.file_type,
+              STRING_AGG(u.username, ', ' ORDER BY u.username_lower ASC) AS recipients,
+              COUNT(DISTINCT CASE
+                WHEN dp.access_status = 'GRANTED' AND dp.permission_type IN ('VIEW', 'DOWNLOAD') THEN dp.permission_type
+                ELSE 'NONE'
+              END)::int AS distinct_perm_count,
+              MIN(CASE
+                WHEN dp.access_status = 'GRANTED' AND dp.permission_type IN ('VIEW', 'DOWNLOAD') THEN dp.permission_type
+                ELSE 'NONE'
+              END) AS single_perm,
+              MAX(COALESCE(dp.granted_at, dp.updated_at)) AS shared_date
+            FROM documents d
+            JOIN document_permissions dp ON dp.document_id = d.document_id
+            JOIN users u ON u.user_id = dp.recipient_id
+            WHERE d.owner_id = $1
+              AND d.status = 'ACTIVE'
+              ${permWhere}
+              ${byMeSearchWhere}
+            GROUP BY d.document_id, d.document_name, d.original_file_name, d.file_type
+            ORDER BY shared_date DESC
+          `,
+          byMeParams
+        ),
+        pool.query<{
+          document_id: string;
+          document_name: string;
+          original_file_name: string;
+          file_type: string;
+          owner_username: string;
+          permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
+          access_status: 'GRANTED' | 'REVOKED';
+          shared_date: string;
+        }>(
+          `
+            SELECT
+              d.document_id,
+              d.document_name,
+              d.original_file_name,
+              d.file_type,
+              owner_u.username AS owner_username,
+              dp.permission_type,
+              dp.access_status,
+              COALESCE(dp.granted_at, dp.updated_at) AS shared_date
+            FROM document_permissions dp
+            JOIN documents d ON d.document_id = dp.document_id
+            JOIN users owner_u ON owner_u.user_id = d.owner_id
+            WHERE dp.recipient_id = $1
+              AND d.owner_id != $2
+              AND d.status = 'ACTIVE'
+              ${permWhere}
+              ${withMeSearchWhere}
+            ORDER BY shared_date DESC
+          `,
+          withMeParams
+        ),
+      ]);
 
       const items = [
-        ...sharedByMeRows.map((row) => {
+        ...sharedByMeRes.rows.map((row) => {
           const permType: 'VIEW' | 'DOWNLOAD' | 'NONE' | 'MIXED' =
-            row.distinct_perm_count > 1 ? 'MIXED' : row.single_perm;
+            Number(row.distinct_perm_count) > 1 ? 'MIXED' : row.single_perm;
           return {
             documentId: row.document_id,
             documentName: row.document_name,
@@ -813,7 +857,7 @@ export function createApiRouter(): express.Router {
             previewable: isPreviewableExtension(row.original_file_name),
           };
         }),
-        ...sharedWithMeRows.map((row) => {
+        ...sharedWithMeRes.rows.map((row) => {
           const effective: 'VIEW' | 'DOWNLOAD' | 'NONE' =
             row.access_status === 'GRANTED' &&
             (row.permission_type === 'VIEW' || row.permission_type === 'DOWNLOAD')
@@ -846,71 +890,83 @@ export function createApiRouter(): express.Router {
   });
 
   // Recipient removes a shared-with-me document from their own access/list without affecting the owner's document
-  router.delete('/documents/shared-with-me/:documentId', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.delete('/documents/shared-with-me/:documentId', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | { document_id: string; owner_id: string; document_name: string; status: string }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found.' });
         return;
       }
 
-      if (doc.owner_id === user.userId) {
+      if (doc.ownerId === user.userId) {
         res.status(400).json({ error: 'You are the owner of this document.' });
         return;
       }
 
-      const perm = db
-        .prepare(`
-          SELECT permission_id, permission_type, previous_permission
-          FROM document_permissions
-          WHERE document_id = ? AND recipient_id = ?
-        `)
-        .get(documentId, user.userId) as
-        | {
-            permission_id: string;
-            permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
-            previous_permission: 'VIEW' | 'DOWNLOAD' | 'NONE' | null;
-          }
-        | undefined;
+      const permRows = await db
+        .select({
+          permissionId: documentPermissions.permissionId,
+          permissionType: documentPermissions.permissionType,
+          previousPermission: documentPermissions.previousPermission,
+        })
+        .from(documentPermissions)
+        .where(
+          and(
+            eq(documentPermissions.documentId, documentId),
+            eq(documentPermissions.recipientId, user.userId)
+          )
+        )
+        .limit(1);
 
+      const perm = permRows[0];
       if (!perm) {
         res.status(404).json({ error: 'Shared document access entry not found.' });
         return;
       }
 
       const revokedPerm =
-        perm.permission_type === 'VIEW' || perm.permission_type === 'DOWNLOAD'
-          ? perm.permission_type
-          : perm.previous_permission;
+        perm.permissionType === 'VIEW' || perm.permissionType === 'DOWNLOAD'
+          ? perm.permissionType
+          : perm.previousPermission;
 
-      withTransaction(() => {
-        db.prepare(`
-          DELETE FROM document_permissions
-          WHERE document_id = ? AND recipient_id = ?
-        `).run(documentId, user.userId);
+      await withTransaction(async (tx) => {
+        await tx
+          .delete(documentPermissions)
+          .where(
+            and(
+              eq(documentPermissions.documentId, documentId),
+              eq(documentPermissions.recipientId, user.userId)
+            )
+          );
 
-        recordAuditLog({
-          userId: user.userId,
-          username: user.username,
-          action:
-            revokedPerm === 'DOWNLOAD'
-              ? 'Access Revoked (Download)'
-              : 'Access Revoked (View Only)',
-          documentId,
-          documentName: doc.document_name,
-        });
+        await recordAuditLog(
+          {
+            userId: user.userId,
+            username: user.username,
+            action:
+              revokedPerm === 'DOWNLOAD'
+                ? 'Access Revoked (Download)'
+                : 'Access Revoked (View Only)',
+            documentId,
+            documentName: doc.documentName,
+            ownerId: doc.ownerId,
+          },
+          tx
+        );
       });
 
       res.json({
@@ -924,37 +980,40 @@ export function createApiRouter(): express.Router {
   });
 
   // Owner removes active sharing for a document from their Shared Documents panel without deleting the original file
-  router.delete('/documents/shared-by-me/:documentId', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.delete('/documents/shared-by-me/:documentId', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | { document_id: string; owner_id: string; document_name: string; status: string }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
+      if (doc.ownerId !== user.userId) {
         res.status(403).json({ error: 'Only the document owner can remove sharing for this document.' });
         return;
       }
 
-      const existingRows = db
-        .prepare('SELECT permission_type, previous_permission FROM document_permissions WHERE document_id = ?')
-        .all(documentId) as Array<{
-        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
-        previous_permission: 'VIEW' | 'DOWNLOAD' | 'NONE' | null;
-      }>;
+      const existingRows = await db
+        .select({
+          permissionType: documentPermissions.permissionType,
+          previousPermission: documentPermissions.previousPermission,
+        })
+        .from(documentPermissions)
+        .where(eq(documentPermissions.documentId, documentId));
 
       if (existingRows.length === 0) {
         res.status(404).json({ error: 'No active shares found for this document.' });
@@ -964,25 +1023,29 @@ export function createApiRouter(): express.Router {
       const revokedLabels = new Set<'Access Revoked (View Only)' | 'Access Revoked (Download)'>();
       for (const row of existingRows) {
         const eff =
-          row.permission_type === 'VIEW' || row.permission_type === 'DOWNLOAD'
-            ? row.permission_type
-            : row.previous_permission;
+          row.permissionType === 'VIEW' || row.permissionType === 'DOWNLOAD'
+            ? row.permissionType
+            : row.previousPermission;
         revokedLabels.add(
           eff === 'DOWNLOAD' ? 'Access Revoked (Download)' : 'Access Revoked (View Only)'
         );
       }
 
-      withTransaction(() => {
-        db.prepare('DELETE FROM document_permissions WHERE document_id = ?').run(documentId);
+      await withTransaction(async (tx) => {
+        await tx.delete(documentPermissions).where(eq(documentPermissions.documentId, documentId));
 
         for (const actionLabel of revokedLabels) {
-          recordAuditLog({
-            userId: user.userId,
-            username: user.username,
-            action: actionLabel,
-            documentId,
-            documentName: doc.document_name,
-          });
+          await recordAuditLog(
+            {
+              userId: user.userId,
+              username: user.username,
+              action: actionLabel,
+              documentId,
+              documentName: doc.documentName,
+              ownerId: doc.ownerId,
+            },
+            tx
+          );
         }
       });
 
@@ -999,7 +1062,7 @@ export function createApiRouter(): express.Router {
   // ---------------- SHARED ACCESS CONTROL PAGE ----------------
 
   // List ONLY documents shared by the currently logged-in owner (with optional document name search)
-  router.get('/documents/access-control/shared-documents', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/access-control/shared-documents', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -1007,12 +1070,17 @@ export function createApiRouter(): express.Router {
       const params: Array<string> = [user.userId];
       let searchSql = '';
       if (search) {
-        searchSql = ` AND d.document_name LIKE ? ESCAPE '\\'`;
         params.push(`%${escapeLike(search)}%`);
+        searchSql = ` AND LOWER(d.document_name) LIKE LOWER($${params.length}) ESCAPE '\\'`;
       }
 
-      const rows = db
-        .prepare(`
+      const result = await pool.query<{
+        document_id: string;
+        document_name: string;
+        file_type: string;
+        uploaded_at: string;
+      }>(
+        `
           SELECT
             d.document_id,
             d.document_name,
@@ -1020,19 +1088,15 @@ export function createApiRouter(): express.Router {
             d.uploaded_at
           FROM documents d
           JOIN document_permissions dp ON dp.document_id = d.document_id
-          WHERE d.owner_id = ? AND d.status = 'ACTIVE' ${searchSql}
-          GROUP BY d.document_id
+          WHERE d.owner_id = $1 AND d.status = 'ACTIVE' ${searchSql}
+          GROUP BY d.document_id, d.document_name, d.file_type, d.uploaded_at
           ORDER BY MAX(dp.updated_at) DESC
-        `)
-        .all(...params) as Array<{
-        document_id: string;
-        document_name: string;
-        file_type: string;
-        uploaded_at: string;
-      }>;
+        `,
+        params
+      );
 
       res.json({
-        documents: rows.map((row) => ({
+        documents: result.rows.map((row) => ({
           documentId: row.document_id,
           documentName: row.document_name,
           fileType: row.file_type,
@@ -1046,7 +1110,7 @@ export function createApiRouter(): express.Router {
   });
 
   // List ONLY actual registered recipients from the logged-in owner's sharing records (with optional username search)
-  router.get('/documents/access-control/shared-recipients', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/access-control/shared-recipients', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -1054,30 +1118,33 @@ export function createApiRouter(): express.Router {
       const params: Array<string> = [user.userId];
       let searchSql = '';
       if (search) {
-        searchSql = ` AND u.username LIKE ? ESCAPE '\\'`;
         params.push(`%${escapeLike(search)}%`);
+        searchSql = ` AND LOWER(u.username) LIKE LOWER($${params.length}) ESCAPE '\\'`;
       }
 
-      const rows = db
-        .prepare(`
-          SELECT DISTINCT
-            u.user_id,
-            u.username,
-            u.created_at
-          FROM document_permissions dp
-          JOIN documents d ON d.document_id = dp.document_id
-          JOIN users u ON u.user_id = dp.recipient_id
-          WHERE d.owner_id = ? AND d.status = 'ACTIVE' ${searchSql}
-          ORDER BY u.username_lower ASC
-        `)
-        .all(...params) as Array<{
+      const result = await pool.query<{
         user_id: string;
         username: string;
         created_at: string;
-      }>;
+        username_lower: string;
+      }>(
+        `
+          SELECT DISTINCT
+            u.user_id,
+            u.username,
+            u.created_at,
+            u.username_lower
+          FROM document_permissions dp
+          JOIN documents d ON d.document_id = dp.document_id
+          JOIN users u ON u.user_id = dp.recipient_id
+          WHERE d.owner_id = $1 AND d.status = 'ACTIVE' ${searchSql}
+          ORDER BY u.username_lower ASC
+        `,
+        params
+      );
 
       res.json({
-        users: rows.map((u) => ({
+        users: result.rows.map((u) => ({
           userId: u.user_id,
           username: u.username,
           createdAt: u.created_at,
@@ -1090,33 +1157,42 @@ export function createApiRouter(): express.Router {
   });
 
   // Assign Access by Document: show ONLY recipients to whom the selected document has been shared
-  router.get('/documents/access-control/document/:documentId/recipients', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/access-control/document/:documentId/recipients', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, file_type, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | { document_id: string; owner_id: string; document_name: string; file_type: string; status: string }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          fileType: documents.fileType,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
+      if (doc.ownerId !== user.userId) {
         res.status(403).json({ error: 'Only the document owner can manage access control.' });
         return;
       }
 
-      const rows = db
-        .prepare(`
+      const result = await pool.query<{
+        user_id: string;
+        username: string;
+        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
+        access_status: 'GRANTED' | 'REVOKED';
+        updated_at: string;
+      }>(
+        `
           SELECT
             u.user_id,
             u.username,
@@ -1125,24 +1201,19 @@ export function createApiRouter(): express.Router {
             dp.updated_at
           FROM document_permissions dp
           JOIN users u ON u.user_id = dp.recipient_id
-          WHERE dp.document_id = ?
+          WHERE dp.document_id = $1
           ORDER BY u.username_lower ASC
-        `)
-        .all(documentId) as Array<{
-        user_id: string;
-        username: string;
-        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
-        access_status: 'GRANTED' | 'REVOKED';
-        updated_at: string;
-      }>;
+        `,
+        [documentId]
+      );
 
       res.json({
         document: {
-          documentId: doc.document_id,
-          documentName: doc.document_name,
-          fileType: doc.file_type,
+          documentId: doc.documentId,
+          documentName: doc.documentName,
+          fileType: doc.fileType,
         },
-        recipients: rows.map((u) => {
+        recipients: result.rows.map((u) => {
           const currentPermission: 'VIEW' | 'DOWNLOAD' | 'NONE' =
             u.access_status === 'GRANTED' &&
             (u.permission_type === 'VIEW' || u.permission_type === 'DOWNLOAD')
@@ -1165,24 +1236,25 @@ export function createApiRouter(): express.Router {
   });
 
   // List only actual currently registered users (excluding the logged-in user)
-  router.get('/documents/access-control-users', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/access-control-users', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
-      const rows = db
-        .prepare(`
-          SELECT user_id, username, created_at
-          FROM users
-          WHERE user_id != ?
-          ORDER BY username_lower ASC
-        `)
-        .all(user.userId) as Array<{
+      const result = await pool.query<{
         user_id: string;
         username: string;
         created_at: string;
-      }>;
+      }>(
+        `
+          SELECT user_id, username, created_at
+          FROM users
+          WHERE user_id != $1
+          ORDER BY username_lower ASC
+        `,
+        [user.userId]
+      );
 
       res.json({
-        users: rows.map((u) => ({
+        users: result.rows.map((u) => ({
           userId: u.user_id,
           username: u.username,
           createdAt: u.created_at,
@@ -1195,7 +1267,7 @@ export function createApiRouter(): express.Router {
   });
 
   // Assign Access by User: show ONLY documents shared with the selected recipient by the currently logged-in owner
-  router.get('/documents/access-control/by-user/:recipientId', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/access-control/by-user/:recipientId', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const recipientId = String(req.params.recipientId || '');
@@ -1205,17 +1277,28 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const recipient = db
-        .prepare('SELECT user_id, username FROM users WHERE user_id = ?')
-        .get(recipientId) as { user_id: string; username: string } | undefined;
+      const recipientRows = await db
+        .select({ userId: users.userId, username: users.username })
+        .from(users)
+        .where(eq(users.userId, recipientId))
+        .limit(1);
 
+      const recipient = recipientRows[0];
       if (!recipient) {
         res.status(404).json({ error: 'Selected user is not registered.' });
         return;
       }
 
-      const rows = db
-        .prepare(`
+      const result = await pool.query<{
+        document_id: string;
+        document_name: string;
+        file_type: string;
+        uploaded_at: string;
+        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
+        access_status: 'GRANTED' | 'REVOKED';
+        updated_at: string;
+      }>(
+        `
           SELECT
             d.document_id,
             d.document_name,
@@ -1226,25 +1309,18 @@ export function createApiRouter(): express.Router {
             dp.updated_at
           FROM document_permissions dp
           JOIN documents d ON d.document_id = dp.document_id
-          WHERE dp.recipient_id = ? AND d.owner_id = ? AND d.status = 'ACTIVE'
+          WHERE dp.recipient_id = $1 AND d.owner_id = $2 AND d.status = 'ACTIVE'
           ORDER BY dp.updated_at DESC
-        `)
-        .all(recipientId, user.userId) as Array<{
-        document_id: string;
-        document_name: string;
-        file_type: string;
-        uploaded_at: string;
-        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
-        access_status: 'GRANTED' | 'REVOKED';
-        updated_at: string;
-      }>;
+        `,
+        [recipientId, user.userId]
+      );
 
       res.json({
         recipient: {
-          userId: recipient.user_id,
+          userId: recipient.userId,
           username: recipient.username,
         },
-        documents: rows.map((row) => {
+        documents: result.rows.map((row) => {
           const currentPermission: 'VIEW' | 'DOWNLOAD' | 'NONE' =
             row.access_status === 'GRANTED' &&
             (row.permission_type === 'VIEW' || row.permission_type === 'DOWNLOAD')
@@ -1268,28 +1344,31 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.get('/documents/access-control/:documentId', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/access-control/:documentId', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, file_type, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | { document_id: string; owner_id: string; document_name: string; file_type: string; status: string }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          fileType: documents.fileType,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
+      if (doc.ownerId !== user.userId) {
         res.status(403).json({ error: 'Only the document owner can manage access control.' });
         return;
       }
@@ -1297,12 +1376,18 @@ export function createApiRouter(): express.Router {
       const params: Array<string> = [documentId, user.userId];
       let searchSql = '';
       if (search) {
-        searchSql = ` AND u.username LIKE ? ESCAPE '\\'`;
         params.push(`%${escapeLike(search)}%`);
+        searchSql = ` AND LOWER(u.username) LIKE LOWER($${params.length}) ESCAPE '\\'`;
       }
 
-      const users = db
-        .prepare(`
+      const result = await pool.query<{
+        user_id: string;
+        username: string;
+        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE' | null;
+        access_status: 'GRANTED' | 'REVOKED' | null;
+        updated_at: string | null;
+      }>(
+        `
           SELECT
             u.user_id,
             u.username,
@@ -1311,25 +1396,20 @@ export function createApiRouter(): express.Router {
             dp.updated_at
           FROM users u
           LEFT JOIN document_permissions dp
-            ON dp.recipient_id = u.user_id AND dp.document_id = ?
-          WHERE u.user_id != ? ${searchSql}
+            ON dp.recipient_id = u.user_id AND dp.document_id = $1
+          WHERE u.user_id != $2 ${searchSql}
           ORDER BY u.username_lower ASC
-        `)
-        .all(...params) as Array<{
-        user_id: string;
-        username: string;
-        permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE' | null;
-        access_status: 'GRANTED' | 'REVOKED' | null;
-        updated_at: string | null;
-      }>;
+        `,
+        params
+      );
 
       res.json({
         document: {
-          documentId: doc.document_id,
-          documentName: doc.document_name,
-          fileType: doc.file_type,
+          documentId: doc.documentId,
+          documentName: doc.documentName,
+          fileType: doc.fileType,
         },
-        users: users.map((u) => {
+        users: result.rows.map((u) => {
           const currentPermission: 'VIEW' | 'DOWNLOAD' | 'NONE' =
             u.access_status === 'GRANTED' &&
             (u.permission_type === 'VIEW' || u.permission_type === 'DOWNLOAD')
@@ -1351,28 +1431,30 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.put('/documents/access-control/:documentId', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.put('/documents/access-control/:documentId', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
       const { recipientId, permissionType } = req.body ?? {};
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | { document_id: string; owner_id: string; document_name: string; status: string }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
+      if (doc.ownerId !== user.userId) {
         res.status(403).json({ error: 'Only the document owner can modify document access.' });
         return;
       }
@@ -1387,10 +1469,13 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const recipient = db
-        .prepare('SELECT user_id, username FROM users WHERE user_id = ?')
-        .get(recipientId) as { user_id: string; username: string } | undefined;
+      const recipientRows = await db
+        .select({ userId: users.userId, username: users.username })
+        .from(users)
+        .where(eq(users.userId, recipientId))
+        .limit(1);
 
+      const recipient = recipientRows[0];
       if (!recipient) {
         res.status(404).json({ error: 'Selected user is not registered.' });
         return;
@@ -1398,113 +1483,129 @@ export function createApiRouter(): express.Router {
 
       const now = nowUtcIso();
 
-      withTransaction(() => {
-        const existing = db
-          .prepare(`
-            SELECT permission_id, permission_type, previous_permission, access_status
-            FROM document_permissions
-            WHERE document_id = ? AND recipient_id = ?
-          `)
-          .get(documentId, recipientId) as
-          | {
-              permission_id: string;
-              permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
-              previous_permission: 'VIEW' | 'DOWNLOAD' | 'NONE' | null;
-              access_status: 'GRANTED' | 'REVOKED';
-            }
-          | undefined;
+      await withTransaction(async (tx) => {
+        const existingRows = await tx
+          .select({
+            permissionId: documentPermissions.permissionId,
+            permissionType: documentPermissions.permissionType,
+            previousPermission: documentPermissions.previousPermission,
+            accessStatus: documentPermissions.accessStatus,
+          })
+          .from(documentPermissions)
+          .where(
+            and(
+              eq(documentPermissions.documentId, documentId),
+              eq(documentPermissions.recipientId, recipientId)
+            )
+          )
+          .limit(1);
+
+        const existing = existingRows[0];
 
         if (permissionType === 'VIEW' || permissionType === 'DOWNLOAD') {
-          const isNewShare = !existing || existing.access_status !== 'GRANTED';
+          const isNewShare = !existing || existing.accessStatus !== 'GRANTED';
 
           if (existing) {
-            db.prepare(`
-              UPDATE document_permissions
-              SET permission_type = ?,
-                  previous_permission = ?,
-                  access_status = 'GRANTED',
-                  granted_at = ?,
-                  revoked_at = NULL,
-                  updated_at = ?
-              WHERE permission_id = ?
-            `).run(permissionType, permissionType, now, now, existing.permission_id);
+            await tx
+              .update(documentPermissions)
+              .set({
+                permissionType,
+                previousPermission: permissionType,
+                accessStatus: 'GRANTED',
+                grantedAt: now,
+                revokedAt: null,
+                updatedAt: now,
+              })
+              .where(eq(documentPermissions.permissionId, existing.permissionId));
           } else {
-            db.prepare(`
-              INSERT INTO document_permissions (
-                permission_id, document_id, owner_id, recipient_id,
-                permission_type, previous_permission, access_status,
-                granted_at, revoked_at, updated_at
-              )
-              VALUES (?, ?, ?, ?, ?, ?, 'GRANTED', ?, NULL, ?)
-            `).run(
-              uuidv4(),
+            await tx.insert(documentPermissions).values({
+              permissionId: uuidv4(),
               documentId,
-              user.userId,
+              ownerId: user.userId,
               recipientId,
               permissionType,
-              permissionType,
-              now,
-              now
-            );
-          }
-
-          if (isNewShare) {
-            recordAuditLog({
-              userId: user.userId,
-              username: user.username,
-              action: 'Document Shared',
-              documentId,
-              documentName: doc.document_name,
+              previousPermission: permissionType,
+              accessStatus: 'GRANTED',
+              grantedAt: now,
+              revokedAt: null,
+              updatedAt: now,
             });
           }
 
-          recordAuditLog({
-            userId: user.userId,
-            username: user.username,
-            action:
-              permissionType === 'VIEW'
-                ? 'Access granted (View Only)'
-                : 'Access granted (Download)',
-            documentId,
-            documentName: doc.document_name,
-          });
-        } else {
-          const prevPerm =
-            existing && existing.permission_type !== 'NONE'
-              ? existing.permission_type
-              : existing?.previous_permission ?? null;
-
-          if (existing) {
-            db.prepare(`
-              UPDATE document_permissions
-              SET permission_type = 'NONE',
-                  previous_permission = ?,
-                  access_status = 'REVOKED',
-                  revoked_at = ?,
-                  updated_at = ?
-              WHERE permission_id = ?
-            `).run(prevPerm, now, now, existing.permission_id);
-          } else {
-            db.prepare(`
-              INSERT INTO document_permissions (
-                permission_id, document_id, owner_id, recipient_id,
-                permission_type, previous_permission, access_status,
-                granted_at, revoked_at, updated_at
-              )
-              VALUES (?, ?, ?, ?, 'NONE', NULL, 'REVOKED', NULL, ?, ?)
-            `).run(uuidv4(), documentId, user.userId, recipientId, now, now);
+          if (isNewShare) {
+            await recordAuditLog(
+              {
+                userId: user.userId,
+                username: user.username,
+                action: 'Document Shared',
+                documentId,
+                documentName: doc.documentName,
+                ownerId: doc.ownerId,
+              },
+              tx
+            );
           }
 
-          recordAuditLog({
-            userId: user.userId,
-            username: user.username,
-            action:
-              prevPerm === 'DOWNLOAD'
-                ? 'Access Revoked (Download)'
-                : 'Access Revoked (View Only)',
-            documentId,
-            documentName: doc.document_name,
-          });
+          await recordAuditLog(
+            {
+              userId: user.userId,
+              username: user.username,
+              action:
+                permissionType === 'VIEW'
+                  ? 'Access granted (View Only)'
+                  : 'Access granted (Download)',
+              documentId,
+              documentName: doc.documentName,
+              ownerId: doc.ownerId,
+            },
+            tx
+          );
+        } else {
+          const prevPerm =
+            existing && existing.permissionType !== 'NONE'
+              ? existing.permissionType
+              : existing?.previousPermission ?? null;
+
+          if (existing) {
+            await tx
+              .update(documentPermissions)
+              .set({
+                permissionType: 'NONE',
+                previousPermission: prevPerm,
+                accessStatus: 'REVOKED',
+                revokedAt: now,
+                updatedAt: now,
+              })
+              .where(eq(documentPermissions.permissionId, existing.permissionId));
+          } else {
+            await tx.insert(documentPermissions).values({
+              permissionId: uuidv4(),
+              documentId,
+              ownerId: user.userId,
+              recipientId,
+              permissionType: 'NONE',
+              previousPermission: null,
+              accessStatus: 'REVOKED',
+              grantedAt: null,
+              revokedAt: now,
+              updatedAt: now,
+            });
+          }
+
+          await recordAuditLog(
+            {
+              userId: user.userId,
+              username: user.username,
+              action:
+                prevPerm === 'DOWNLOAD'
+                  ? 'Access Revoked (Download)'
+                  : 'Access Revoked (View Only)',
+              documentId,
+              documentName: doc.documentName,
+              ownerId: doc.ownerId,
+            },
+            tx
+          );
         }
       });
 
@@ -1519,7 +1620,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.post('/documents/access-control/:documentId/bulk', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.post('/documents/access-control/:documentId/bulk', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
@@ -1530,22 +1631,24 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | { document_id: string; owner_id: string; document_name: string; status: string }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
+      if (doc.ownerId !== user.userId) {
         res.status(403).json({ error: 'Only the document owner can share or modify access for this document.' });
         return;
       }
@@ -1562,41 +1665,50 @@ export function createApiRouter(): express.Router {
           res.status(400).json({ error: 'Each permission must be View Only, Download, or Revoked.' });
           return;
         }
-        const recipient = db
-          .prepare('SELECT user_id FROM users WHERE user_id = ?')
-          .get(recipientId) as { user_id: string } | undefined;
-        if (!recipient) {
+        updates.push({ recipientId, permissionType });
+      }
+
+      const uniqueRecipientIds = Array.from(new Set(updates.map((u) => u.recipientId)));
+      if (uniqueRecipientIds.length > 0) {
+        const foundUsers = await db
+          .select({ userId: users.userId })
+          .from(users)
+          .where(inArray(users.userId, uniqueRecipientIds));
+
+        if (foundUsers.length !== uniqueRecipientIds.length) {
           res.status(404).json({ error: 'One or more selected recipients are not registered.' });
           return;
         }
-        updates.push({ recipientId, permissionType });
       }
 
       const now = nowUtcIso();
       let changesApplied = 0;
 
-      withTransaction(() => {
+      await withTransaction(async (tx) => {
         for (const item of updates) {
-          const existing = db
-            .prepare(`
-              SELECT permission_id, permission_type, previous_permission, access_status
-              FROM document_permissions
-              WHERE document_id = ? AND recipient_id = ?
-            `)
-            .get(documentId, item.recipientId) as
-            | {
-                permission_id: string;
-                permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
-                previous_permission: 'VIEW' | 'DOWNLOAD' | 'NONE' | null;
-                access_status: 'GRANTED' | 'REVOKED';
-              }
-            | undefined;
+          const existingRows = await tx
+            .select({
+              permissionId: documentPermissions.permissionId,
+              permissionType: documentPermissions.permissionType,
+              previousPermission: documentPermissions.previousPermission,
+              accessStatus: documentPermissions.accessStatus,
+            })
+            .from(documentPermissions)
+            .where(
+              and(
+                eq(documentPermissions.documentId, documentId),
+                eq(documentPermissions.recipientId, item.recipientId)
+              )
+            )
+            .limit(1);
+
+          const existing = existingRows[0];
 
           const currentEffective: 'VIEW' | 'DOWNLOAD' | 'NONE' =
             existing &&
-            existing.access_status === 'GRANTED' &&
-            (existing.permission_type === 'VIEW' || existing.permission_type === 'DOWNLOAD')
-              ? existing.permission_type
+            existing.accessStatus === 'GRANTED' &&
+            (existing.permissionType === 'VIEW' || existing.permissionType === 'DOWNLOAD')
+              ? existing.permissionType
               : 'NONE';
 
           if (currentEffective === item.permissionType) {
@@ -1606,85 +1718,94 @@ export function createApiRouter(): express.Router {
           changesApplied += 1;
 
           if (item.permissionType === 'VIEW' || item.permissionType === 'DOWNLOAD') {
-            const isNewShare = !existing || existing.access_status !== 'GRANTED';
+            const isNewShare = !existing || existing.accessStatus !== 'GRANTED';
 
             if (existing) {
-              db.prepare(`
-                UPDATE document_permissions
-                SET permission_type = ?,
-                    previous_permission = ?,
-                    access_status = 'GRANTED',
-                    granted_at = ?,
-                    revoked_at = NULL,
-                    updated_at = ?
-                WHERE permission_id = ?
-              `).run(item.permissionType, item.permissionType, now, now, existing.permission_id);
+              await tx
+                .update(documentPermissions)
+                .set({
+                  permissionType: item.permissionType,
+                  previousPermission: item.permissionType,
+                  accessStatus: 'GRANTED',
+                  grantedAt: now,
+                  revokedAt: null,
+                  updatedAt: now,
+                })
+                .where(eq(documentPermissions.permissionId, existing.permissionId));
             } else {
-              db.prepare(`
-                INSERT INTO document_permissions (
-                  permission_id, document_id, owner_id, recipient_id,
-                  permission_type, previous_permission, access_status,
-                  granted_at, revoked_at, updated_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, 'GRANTED', ?, NULL, ?)
-              `).run(
-                uuidv4(),
+              await tx.insert(documentPermissions).values({
+                permissionId: uuidv4(),
                 documentId,
-                user.userId,
-                item.recipientId,
-                item.permissionType,
-                item.permissionType,
-                now,
-                now
-              );
-            }
-
-            if (isNewShare) {
-              recordAuditLog({
-                userId: user.userId,
-                username: user.username,
-                action: 'Document Shared',
-                documentId,
-                documentName: doc.document_name,
+                ownerId: user.userId,
+                recipientId: item.recipientId,
+                permissionType: item.permissionType,
+                previousPermission: item.permissionType,
+                accessStatus: 'GRANTED',
+                grantedAt: now,
+                revokedAt: null,
+                updatedAt: now,
               });
             }
 
-            recordAuditLog({
-              userId: user.userId,
-              username: user.username,
-              action:
-                item.permissionType === 'VIEW'
-                  ? 'Access granted (View Only)'
-                  : 'Access granted (Download)',
-              documentId,
-              documentName: doc.document_name,
-            });
+            if (isNewShare) {
+              await recordAuditLog(
+                {
+                  userId: user.userId,
+                  username: user.username,
+                  action: 'Document Shared',
+                  documentId,
+                  documentName: doc.documentName,
+                  ownerId: doc.ownerId,
+                },
+                tx
+              );
+            }
+
+            await recordAuditLog(
+              {
+                userId: user.userId,
+                username: user.username,
+                action:
+                  item.permissionType === 'VIEW'
+                    ? 'Access granted (View Only)'
+                    : 'Access granted (Download)',
+                documentId,
+                documentName: doc.documentName,
+                ownerId: doc.ownerId,
+              },
+              tx
+            );
           } else if (existing) {
             const prevPerm =
-              existing.permission_type !== 'NONE'
-                ? existing.permission_type
-                : existing.previous_permission ?? null;
+              existing.permissionType !== 'NONE'
+                ? existing.permissionType
+                : existing.previousPermission ?? null;
 
-            db.prepare(`
-              UPDATE document_permissions
-              SET permission_type = 'NONE',
-                  previous_permission = ?,
-                  access_status = 'REVOKED',
-                  revoked_at = ?,
-                  updated_at = ?
-              WHERE permission_id = ?
-            `).run(prevPerm, now, now, existing.permission_id);
+            await tx
+              .update(documentPermissions)
+              .set({
+                permissionType: 'NONE',
+                previousPermission: prevPerm,
+                accessStatus: 'REVOKED',
+                revokedAt: now,
+                updatedAt: now,
+              })
+              .where(eq(documentPermissions.permissionId, existing.permissionId));
 
-            recordAuditLog({
-              userId: user.userId,
-              username: user.username,
-              action:
-                prevPerm === 'DOWNLOAD'
-                  ? 'Access Revoked (Download)'
-                  : 'Access Revoked (View Only)',
-              documentId,
-              documentName: doc.document_name,
-            });
+            await recordAuditLog(
+              {
+                userId: user.userId,
+                username: user.username,
+                action:
+                  prevPerm === 'DOWNLOAD'
+                    ? 'Access Revoked (Download)'
+                    : 'Access Revoked (View Only)',
+                documentId,
+                documentName: doc.documentName,
+                ownerId: doc.ownerId,
+              },
+              tx
+            );
           }
         }
       });
@@ -1701,7 +1822,7 @@ export function createApiRouter(): express.Router {
 
   // ---------------- SHARED BY ME PAGE ----------------
 
-  router.get('/documents/shared-by-me-list', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/shared-by-me-list', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const permissionFilter =
@@ -1720,29 +1841,11 @@ export function createApiRouter(): express.Router {
       }
 
       if (search) {
-        filterClause += ` AND LOWER(d.document_name) LIKE LOWER(?) ESCAPE '\\'`;
         params.push(`%${escapeLike(search)}%`);
+        filterClause += ` AND LOWER(d.document_name) LIKE LOWER($${params.length}) ESCAPE '\\'`;
       }
 
-      const rows = db
-        .prepare(`
-          SELECT
-            dp.permission_id,
-            d.document_id,
-            d.document_name,
-            d.file_type,
-            u.user_id as recipient_id,
-            u.username as recipient_username,
-            dp.permission_type,
-            dp.access_status,
-            COALESCE(dp.granted_at, dp.updated_at) as shared_date
-          FROM document_permissions dp
-          JOIN documents d ON d.document_id = dp.document_id
-          JOIN users u ON u.user_id = dp.recipient_id
-          WHERE d.owner_id = ? AND d.status = 'ACTIVE' ${filterClause}
-          ORDER BY dp.updated_at DESC
-        `)
-        .all(...params) as Array<{
+      const result = await pool.query<{
         permission_id: string;
         document_id: string;
         document_name: string;
@@ -1752,10 +1855,29 @@ export function createApiRouter(): express.Router {
         permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
         access_status: 'GRANTED' | 'REVOKED';
         shared_date: string;
-      }>;
+      }>(
+        `
+          SELECT
+            dp.permission_id,
+            d.document_id,
+            d.document_name,
+            d.file_type,
+            u.user_id AS recipient_id,
+            u.username AS recipient_username,
+            dp.permission_type,
+            dp.access_status,
+            COALESCE(dp.granted_at, dp.updated_at) AS shared_date
+          FROM document_permissions dp
+          JOIN documents d ON d.document_id = dp.document_id
+          JOIN users u ON u.user_id = dp.recipient_id
+          WHERE d.owner_id = $1 AND d.status = 'ACTIVE' ${filterClause}
+          ORDER BY dp.updated_at DESC
+        `,
+        params
+      );
 
       res.json({
-        shares: rows.map((row) => ({
+        shares: result.rows.map((row) => ({
           permissionId: row.permission_id,
           documentId: row.document_id,
           documentName: row.document_name,
@@ -1779,7 +1901,7 @@ export function createApiRouter(): express.Router {
 
   // ---------------- SHARED WITH ME PAGE ----------------
 
-  router.get('/documents/shared-with-me', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/shared-with-me', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const permissionFilter =
@@ -1803,32 +1925,11 @@ export function createApiRouter(): express.Router {
 
       const params: Array<string> = [user.userId];
       if (search) {
-        filterClause += ` AND LOWER(d.document_name) LIKE LOWER(?) ESCAPE '\\'`;
         params.push(`%${escapeLike(search)}%`);
+        filterClause += ` AND LOWER(d.document_name) LIKE LOWER($${params.length}) ESCAPE '\\'`;
       }
 
-      const rows = db
-        .prepare(`
-          SELECT
-            d.document_id,
-            d.document_name,
-            d.original_file_name,
-            d.file_type,
-            d.mime_type,
-            d.file_size,
-            owner_u.username as owner_username,
-            dp.permission_type,
-            dp.access_status,
-            COALESCE(dp.granted_at, dp.updated_at) as shared_date
-          FROM document_permissions dp
-          JOIN documents d ON d.document_id = dp.document_id
-          JOIN users owner_u ON owner_u.user_id = d.owner_id
-          WHERE dp.recipient_id = ?
-            AND d.status = 'ACTIVE'
-            ${filterClause}
-          ORDER BY dp.updated_at DESC
-        `)
-        .all(...params) as Array<{
+      const result = await pool.query<{
         document_id: string;
         document_name: string;
         original_file_name: string;
@@ -1839,16 +1940,38 @@ export function createApiRouter(): express.Router {
         permission_type: 'VIEW' | 'DOWNLOAD' | 'NONE';
         access_status: 'GRANTED' | 'REVOKED';
         shared_date: string;
-      }>;
+      }>(
+        `
+          SELECT
+            d.document_id,
+            d.document_name,
+            d.original_file_name,
+            d.file_type,
+            d.mime_type,
+            d.file_size,
+            owner_u.username AS owner_username,
+            dp.permission_type,
+            dp.access_status,
+            COALESCE(dp.granted_at, dp.updated_at) AS shared_date
+          FROM document_permissions dp
+          JOIN documents d ON d.document_id = dp.document_id
+          JOIN users owner_u ON owner_u.user_id = d.owner_id
+          WHERE dp.recipient_id = $1
+            AND d.status = 'ACTIVE'
+            ${filterClause}
+          ORDER BY dp.updated_at DESC
+        `,
+        params
+      );
 
       res.json({
-        documents: rows.map((row) => ({
+        documents: result.rows.map((row) => ({
           documentId: row.document_id,
           documentName: row.document_name,
           originalFileName: row.original_file_name,
           fileType: row.file_type,
           mimeType: row.mime_type,
-          fileSize: row.file_size,
+          fileSize: Number(row.file_size),
           ownerUsername: row.owner_username,
           permissionType:
             row.access_status === 'GRANTED' &&
@@ -1867,35 +1990,36 @@ export function createApiRouter(): express.Router {
 
   // ---------------- VIEW, DOWNLOAD & DELETE ----------------
 
-  router.get('/documents/:documentId/metadata', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/documents/:documentId/metadata', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
 
-      const doc = db
-        .prepare(`
+      const docRes = await pool.query<{
+        document_id: string;
+        owner_id: string;
+        document_name: string;
+        original_file_name: string;
+        file_type: string;
+        mime_type: string;
+        file_size: number;
+        uploaded_at: string;
+        status: string;
+        owner_username: string;
+      }>(
+        `
           SELECT d.document_id, d.owner_id, d.document_name, d.original_file_name,
                  d.file_type, d.mime_type, d.file_size, d.uploaded_at, d.status,
-                 u.username as owner_username
+                 u.username AS owner_username
           FROM documents d
           JOIN users u ON u.user_id = d.owner_id
-          WHERE d.document_id = ?
-        `)
-        .get(documentId) as
-        | {
-            document_id: string;
-            owner_id: string;
-            document_name: string;
-            original_file_name: string;
-            file_type: string;
-            mime_type: string;
-            file_size: number;
-            uploaded_at: string;
-            status: string;
-            owner_username: string;
-          }
-        | undefined;
+          WHERE d.document_id = $1
+          LIMIT 1
+        `,
+        [documentId]
+      );
 
+      const doc = docRes.rows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found or has been deleted.' });
         return;
@@ -1905,22 +2029,30 @@ export function createApiRouter(): express.Router {
       if (doc.owner_id === user.userId) {
         accessMode = 'OWNER';
       } else {
-        const perm = db
-          .prepare(`
-            SELECT permission_type, access_status
-            FROM document_permissions
-            WHERE document_id = ? AND recipient_id = ?
-          `)
-          .get(documentId, user.userId) as
-          | { permission_type: string; access_status: string }
-          | undefined;
+        const permRows = await db
+          .select({
+            permissionType: documentPermissions.permissionType,
+            accessStatus: documentPermissions.accessStatus,
+          })
+          .from(documentPermissions)
+          .where(
+            and(
+              eq(documentPermissions.documentId, documentId),
+              eq(documentPermissions.recipientId, user.userId)
+            )
+          )
+          .limit(1);
 
-        if (perm?.access_status === 'REVOKED' || perm?.permission_type === 'NONE') {
+        const perm = permRows[0];
+        if (perm?.accessStatus === 'REVOKED' || perm?.permissionType === 'NONE') {
           res.status(403).json({ error: 'Your access to this document has been revoked.' });
           return;
         }
-        if (perm?.access_status === 'GRANTED' && (perm.permission_type === 'VIEW' || perm.permission_type === 'DOWNLOAD')) {
-          accessMode = perm.permission_type;
+        if (
+          perm?.accessStatus === 'GRANTED' &&
+          (perm.permissionType === 'VIEW' || perm.permissionType === 'DOWNLOAD')
+        ) {
+          accessMode = perm.permissionType;
         }
       }
 
@@ -1935,7 +2067,7 @@ export function createApiRouter(): express.Router {
           originalFileName: doc.original_file_name,
           fileType: doc.file_type,
           mimeType: doc.mime_type,
-          fileSize: doc.file_size,
+          fileSize: Number(doc.file_size),
           uploadedAt: doc.uploaded_at,
           ownerUsername: doc.owner_username,
           accessMode,
@@ -1953,68 +2085,69 @@ export function createApiRouter(): express.Router {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, original_file_name,
-                 storage_key, mime_type, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | {
-            document_id: string;
-            owner_id: string;
-            document_name: string;
-            original_file_name: string;
-            storage_key: string;
-            mime_type: string;
-            status: string;
-          }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          originalFileName: documents.originalFileName,
+          storageKey: documents.storageKey,
+          mimeType: documents.mimeType,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found or has been deleted.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
-        const perm = db
-          .prepare(`
-            SELECT permission_type, access_status
-            FROM document_permissions
-            WHERE document_id = ? AND recipient_id = ?
-          `)
-          .get(documentId, user.userId) as
-          | { permission_type: string; access_status: string }
-          | undefined;
+      if (doc.ownerId !== user.userId) {
+        const permRows = await db
+          .select({
+            permissionType: documentPermissions.permissionType,
+            accessStatus: documentPermissions.accessStatus,
+          })
+          .from(documentPermissions)
+          .where(
+            and(
+              eq(documentPermissions.documentId, documentId),
+              eq(documentPermissions.recipientId, user.userId)
+            )
+          )
+          .limit(1);
 
-        if (perm?.access_status === 'REVOKED' || perm?.permission_type === 'NONE') {
+        const perm = permRows[0];
+        if (perm?.accessStatus === 'REVOKED' || perm?.permissionType === 'NONE') {
           res.status(403).json({ error: 'Your access to this document has been revoked.' });
           return;
         }
         if (
           !perm ||
-          perm.access_status !== 'GRANTED' ||
-          (perm.permission_type !== 'VIEW' && perm.permission_type !== 'DOWNLOAD')
+          perm.accessStatus !== 'GRANTED' ||
+          (perm.permissionType !== 'VIEW' && perm.permissionType !== 'DOWNLOAD')
         ) {
           res.status(403).json({ error: 'You do not have permission to view this document.' });
           return;
         }
       }
 
-      const fileBuffer = await readPrivateFile(doc.storage_key);
+      const fileBuffer = await readPrivateFile(doc.storageKey);
 
-      recordAuditLog({
+      await recordAuditLog({
         userId: user.userId,
         username: user.username,
         action: 'Document viewed',
-        documentId: doc.document_id,
-        documentName: doc.document_name,
-        ownerId: doc.owner_id,
+        documentId: doc.documentId,
+        documentName: doc.documentName,
+        ownerId: doc.ownerId,
       });
 
-      const safeName = sanitizeDownloadFilename(doc.original_file_name);
-      res.setHeader('Content-Type', doc.mime_type);
+      const safeName = sanitizeDownloadFilename(doc.originalFileName);
+      res.setHeader('Content-Type', doc.mimeType);
       res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -2022,7 +2155,7 @@ export function createApiRouter(): express.Router {
       res.send(fileBuffer);
     } catch (err) {
       console.error('View document error:', err);
-      res.status(500).json({ error: 'Unable to load document preview from private storage.' });
+      res.status(500).json({ error: 'Unable to load document preview from cloud storage.' });
     }
   });
 
@@ -2031,64 +2164,65 @@ export function createApiRouter(): express.Router {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, original_file_name,
-                 storage_key, mime_type, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | {
-            document_id: string;
-            owner_id: string;
-            document_name: string;
-            original_file_name: string;
-            storage_key: string;
-            mime_type: string;
-            status: string;
-          }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          originalFileName: documents.originalFileName,
+          storageKey: documents.storageKey,
+          mimeType: documents.mimeType,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found or has been deleted.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
-        const perm = db
-          .prepare(`
-            SELECT permission_type, access_status
-            FROM document_permissions
-            WHERE document_id = ? AND recipient_id = ?
-          `)
-          .get(documentId, user.userId) as
-          | { permission_type: string; access_status: string }
-          | undefined;
+      if (doc.ownerId !== user.userId) {
+        const permRows = await db
+          .select({
+            permissionType: documentPermissions.permissionType,
+            accessStatus: documentPermissions.accessStatus,
+          })
+          .from(documentPermissions)
+          .where(
+            and(
+              eq(documentPermissions.documentId, documentId),
+              eq(documentPermissions.recipientId, user.userId)
+            )
+          )
+          .limit(1);
 
-        if (perm?.access_status === 'REVOKED' || perm?.permission_type === 'NONE') {
+        const perm = permRows[0];
+        if (perm?.accessStatus === 'REVOKED' || perm?.permissionType === 'NONE') {
           res.status(403).json({ error: 'Your access to this document has been revoked.' });
           return;
         }
-        if (!perm || perm.access_status !== 'GRANTED' || perm.permission_type !== 'DOWNLOAD') {
+        if (!perm || perm.accessStatus !== 'GRANTED' || perm.permissionType !== 'DOWNLOAD') {
           res.status(403).json({ error: 'You do not have permission to download this document.' });
           return;
         }
       }
 
-      const fileBuffer = await readPrivateFile(doc.storage_key);
+      const fileBuffer = await readPrivateFile(doc.storageKey);
 
-      recordAuditLog({
+      await recordAuditLog({
         userId: user.userId,
         username: user.username,
         action: 'Document downloaded',
-        documentId: doc.document_id,
-        documentName: doc.document_name,
-        ownerId: doc.owner_id,
+        documentId: doc.documentId,
+        documentName: doc.documentName,
+        ownerId: doc.ownerId,
       });
 
-      const safeName = sanitizeDownloadFilename(doc.original_file_name);
-      res.setHeader('Content-Type', doc.mime_type);
+      const safeName = sanitizeDownloadFilename(doc.originalFileName);
+      res.setHeader('Content-Type', doc.mimeType);
       res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       res.setHeader('Pragma', 'no-cache');
@@ -2096,7 +2230,7 @@ export function createApiRouter(): express.Router {
       res.send(fileBuffer);
     } catch (err) {
       console.error('Download document error:', err);
-      res.status(500).json({ error: 'Download failed. Unable to retrieve file from private storage.' });
+      res.status(500).json({ error: 'Download failed. Unable to retrieve file from cloud storage.' });
     }
   });
 
@@ -2105,50 +2239,55 @@ export function createApiRouter(): express.Router {
       const user = req.user!;
       const documentId = String(req.params.documentId || '');
 
-      const doc = db
-        .prepare(`
-          SELECT document_id, owner_id, document_name, storage_key, status
-          FROM documents
-          WHERE document_id = ?
-        `)
-        .get(documentId) as
-        | { document_id: string; owner_id: string; document_name: string; storage_key: string; status: string }
-        | undefined;
+      const docRows = await db
+        .select({
+          documentId: documents.documentId,
+          ownerId: documents.ownerId,
+          documentName: documents.documentName,
+          storageKey: documents.storageKey,
+          status: documents.status,
+        })
+        .from(documents)
+        .where(eq(documents.documentId, documentId))
+        .limit(1);
 
+      const doc = docRows[0];
       if (!doc || doc.status !== 'ACTIVE') {
         res.status(404).json({ error: 'Document not found.' });
         return;
       }
 
-      if (doc.owner_id !== user.userId) {
+      if (doc.ownerId !== user.userId) {
         res.status(403).json({ error: 'Only the document owner can delete this document.' });
         return;
       }
 
       const now = nowUtcIso();
 
-      withTransaction(() => {
-        db.prepare(`
-          UPDATE documents
-          SET status = 'DELETED', deleted_at = ?
-          WHERE document_id = ?
-        `).run(now, documentId);
+      await withTransaction(async (tx) => {
+        await tx
+          .update(documents)
+          .set({ status: 'DELETED', deletedAt: now })
+          .where(eq(documents.documentId, documentId));
 
-        db.prepare(`
-          DELETE FROM document_permissions
-          WHERE document_id = ?
-        `).run(documentId);
+        await tx
+          .delete(documentPermissions)
+          .where(eq(documentPermissions.documentId, documentId));
 
-        recordAuditLog({
-          userId: user.userId,
-          username: user.username,
-          action: 'Document deleted',
-          documentId,
-          documentName: doc.document_name,
-        });
+        await deletePrivateFile(doc.storageKey, tx);
+
+        await recordAuditLog(
+          {
+            userId: user.userId,
+            username: user.username,
+            action: 'Document deleted',
+            documentId,
+            documentName: doc.documentName,
+            ownerId: doc.ownerId,
+          },
+          tx
+        );
       });
-
-      await deletePrivateFile(doc.storage_key);
 
       res.json({ success: true, message: 'Document permanently deleted and all recipient access revoked.' });
     } catch (err) {
@@ -2159,7 +2298,7 @@ export function createApiRouter(): express.Router {
 
   // ---------------- SCOPED OWNER AUDIT TRAIL ----------------
 
-  router.get('/audit-logs', requireAuth, (req: AuthenticatedRequest, res) => {
+  router.get('/audit-logs', requireAuth, async (req: AuthenticatedRequest, res) => {
     try {
       const user = req.user!;
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -2168,12 +2307,13 @@ export function createApiRouter(): express.Router {
       const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo.trim() : '';
       const dateParam = typeof req.query.date === 'string' ? req.query.date.trim() : '';
 
+      const params: Array<string> = [user.userId];
       const clauses: string[] = [
         `a.action NOT LIKE 'Access Removed%'`,
         `LOWER(a.action) != 'password changed'`,
         `(
-          COALESCE(a.owner_id, d.owner_id) = ?
-          OR (a.user_id = ? AND a.document_id IS NULL)
+          COALESCE(a.owner_id, d.owner_id) = $1
+          OR (a.user_id = $1 AND a.document_id IS NULL)
           OR (
             a.action = 'Logged In'
             AND a.document_id IS NULL
@@ -2183,7 +2323,7 @@ export function createApiRouter(): express.Router {
               LEFT JOIN documents bd ON bd.document_id = b.document_id
               WHERE b.user_id = a.user_id
                 AND b.document_id IS NOT NULL
-                AND COALESCE(b.owner_id, bd.owner_id) = ?
+                AND COALESCE(b.owner_id, bd.owner_id) = $1
                 AND b.action IN ('Document viewed', 'Document downloaded')
                 AND b.timestamp >= a.timestamp
                 AND NOT EXISTS (
@@ -2198,12 +2338,14 @@ export function createApiRouter(): express.Router {
           )
         )`,
       ];
-      const params: Array<string> = [user.userId, user.userId, user.userId];
 
       if (search) {
         const pattern = `%${escapeLike(search)}%`;
-        clauses.push(`(a.username LIKE ? ESCAPE '\\' OR COALESCE(a.document_name, d.document_name, '') LIKE ? ESCAPE '\\')`);
-        params.push(pattern, pattern);
+        params.push(pattern);
+        const idx = params.length;
+        clauses.push(
+          `(LOWER(a.username) LIKE LOWER($${idx}) ESCAPE '\\' OR LOWER(COALESCE(a.document_name, d.document_name, '')) LIKE LOWER($${idx}) ESCAPE '\\')`
+        );
       }
 
       if (action && action !== 'ALL') {
@@ -2214,53 +2356,54 @@ export function createApiRouter(): express.Router {
             `a.action IN ('Access granted (Download)', 'Access granted (Downloaded)', 'Access granted (Download Only)')`
           );
         } else {
-          clauses.push('a.action = ?');
           params.push(action);
+          clauses.push(`a.action = $${params.length}`);
         }
       }
 
       if (dateFrom && !Number.isNaN(Date.parse(dateFrom))) {
-        clauses.push('a.timestamp >= ?');
         params.push(new Date(dateFrom).toISOString());
+        clauses.push(`a.timestamp >= $${params.length}`);
       } else if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
-        clauses.push('a.timestamp >= ?');
         params.push(`${dateParam}T00:00:00.000Z`);
+        clauses.push(`a.timestamp >= $${params.length}`);
       }
 
       if (dateTo && !Number.isNaN(Date.parse(dateTo))) {
-        clauses.push('a.timestamp <= ?');
         params.push(new Date(dateTo).toISOString());
+        clauses.push(`a.timestamp <= $${params.length}`);
       } else if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
-        clauses.push('a.timestamp <= ?');
         params.push(`${dateParam}T23:59:59.999Z`);
+        clauses.push(`a.timestamp <= $${params.length}`);
       }
 
       const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
 
-      const rows = db
-        .prepare(`
+      const result = await pool.query<{
+        audit_id: string;
+        username: string;
+        action: string;
+        document_name: string | null;
+        timestamp: string;
+      }>(
+        `
           SELECT
             a.audit_id,
             a.username,
             a.action,
-            COALESCE(a.document_name, d.document_name) as document_name,
+            COALESCE(a.document_name, d.document_name) AS document_name,
             a.timestamp
           FROM audit_logs a
           LEFT JOIN documents d ON d.document_id = a.document_id
           ${whereSql}
           ORDER BY a.timestamp DESC
           LIMIT 500
-        `)
-        .all(...params) as Array<{
-        audit_id: string;
-        username: string;
-        action: string;
-        document_name: string | null;
-        timestamp: string;
-      }>;
+        `,
+        params
+      );
 
       res.json({
-        logs: rows.map((row) => ({
+        logs: result.rows.map((row) => ({
           auditId: row.audit_id,
           username: row.username,
           action: row.action,

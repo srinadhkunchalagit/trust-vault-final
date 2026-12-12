@@ -114,9 +114,12 @@ export default function App() {
           window.history.replaceState({ page: currentPage }, '', PAGE_PATHS[currentPage]);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
         setUser(null);
+        if (err instanceof ApiError && err.status >= 500) {
+          notify('error', 'Database connection error', err.message);
+        }
         const currentAuth = parseAuthFromPath(window.location.pathname) || 'login';
         setAuthMode(currentAuth);
         if (window.location.pathname !== AUTH_PATHS[currentAuth]) {
@@ -130,7 +133,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [notify]);
 
   // Support browser Back / Forward buttons cleanly
   useEffect(() => {

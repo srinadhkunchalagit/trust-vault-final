@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  FileText,
   FolderLock,
   Share2,
   Users,
@@ -132,6 +133,25 @@ export function DashboardPage({
           </div>
         </div>
       </section>
+
+      {!loading &&
+        !error &&
+        data &&
+        data.stats.totalUploaded === 0 &&
+        data.stats.totalSharedByMe === 0 &&
+        data.stats.totalSharedWithMe === 0 && (
+          <section className="bg-[#FFFFFF] border border-[#E4E7EC] rounded-xl px-6 py-5 flex items-center gap-3.5">
+            <div className="w-9 h-9 rounded-lg bg-[#F7F9FC] border border-[#E4E7EC] flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4 text-[#667085]" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[#1D2939]">No documents uploaded yet.</p>
+              <p className="text-xs text-[#667085] mt-0.5">
+                Upload a document below to store it privately in TrustVault.
+              </p>
+            </div>
+          </section>
+        )}
 
       {/* Existing Document Upload Section */}
       <DocumentUploadPanel

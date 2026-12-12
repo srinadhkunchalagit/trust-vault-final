@@ -1,7 +1,9 @@
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
-import type { Request, Response, NextFunction } from 'express';
+import { and, eq, gt, isNull } from 'drizzle-orm';
+import type { NextFunction, Request, Response } from 'express';
 import { db, nowUtcIso } from './db.ts';
+import { sessions, users } from '../src/db/schema.ts';
 
 export const SESSION_COOKIE_NAME = 'tv_session';
 const SESSION_DURATION_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
@@ -65,6 +67,9 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, hash: string): Promise<boolean> {
+  if (!hash || !hash.startsWith('$2')) {
+    return false;
+  }
   return bcrypt.compare(password, hash);
 }
 
@@ -72,68 +77,62 @@ function hashSessionToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-export function createSession(userId: string): { token: string; expiresAt: string } {
+export async function createSession(userId: string): Promise<{ token: string; expiresAt: string }> {
   const token = crypto.randomBytes(32).toString('hex');
   const sessionId = hashSessionToken(token);
   const createdAt = nowUtcIso();
   const expiresAt = new Date(Date.now() + SESSION_DURATION_MS).toISOString();
 
-  db.prepare(`
-    INSERT INTO sessions (session_id, user_id, created_at, expires_at, revoked_at)
-    VALUES (?, ?, ?, ?, NULL)
-  `).run(sessionId, userId, createdAt, expiresAt);
+  await db.insert(sessions).values({
+    sessionId,
+    userId,
+    createdAt,
+    expiresAt,
+    revokedAt: null,
+  });
 
   return { token, expiresAt };
 }
 
-export function revokeSession(token: string): void {
+export async function revokeSession(token: string): Promise<void> {
   const sessionId = hashSessionToken(token);
-  db.prepare(`
-    UPDATE sessions
-    SET revoked_at = ?
-    WHERE session_id = ? AND revoked_at IS NULL
-  `).run(nowUtcIso(), sessionId);
+  await db
+    .update(sessions)
+    .set({ revokedAt: nowUtcIso() })
+    .where(and(eq(sessions.sessionId, sessionId), isNull(sessions.revokedAt)));
 }
 
-export function revokeAllUserSessions(userId: string): void {
-  db.prepare(`
-    UPDATE sessions
-    SET revoked_at = ?
-    WHERE user_id = ? AND revoked_at IS NULL
-  `).run(nowUtcIso(), userId);
+export async function revokeAllUserSessions(userId: string): Promise<void> {
+  await db
+    .update(sessions)
+    .set({ revokedAt: nowUtcIso() })
+    .where(and(eq(sessions.userId, userId), isNull(sessions.revokedAt)));
 }
 
-export function lookupSession(token: string): AuthenticatedUser | null {
+export async function lookupSession(token: string): Promise<AuthenticatedUser | null> {
   if (!token || typeof token !== 'string') return null;
   const sessionId = hashSessionToken(token);
   const now = nowUtcIso();
 
-  const row = db
-    .prepare(`
-      SELECT u.user_id, u.username, u.created_at, s.expires_at, s.revoked_at
-      FROM sessions s
-      JOIN users u ON u.user_id = s.user_id
-      WHERE s.session_id = ?
-    `)
-    .get(sessionId) as
-    | {
-        user_id: string;
-        username: string;
-        created_at: string;
-        expires_at: string;
-        revoked_at: string | null;
-      }
-    | undefined;
+  const rows = await db
+    .select({
+      userId: users.userId,
+      username: users.username,
+      createdAt: users.createdAt,
+    })
+    .from(sessions)
+    .innerJoin(users, eq(users.userId, sessions.userId))
+    .where(
+      and(
+        eq(sessions.sessionId, sessionId),
+        isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, now)
+      )
+    )
+    .limit(1);
 
-  if (!row) return null;
-  if (row.revoked_at !== null) return null;
-  if (row.expires_at <= now) return null;
-
-  return {
-    userId: row.user_id,
-    username: row.username,
-    createdAt: row.created_at,
-  };
+  if (rows.length === 0) return null;
+  return rows[0];
 }
 
 function isHttpsRequest(req: Request): boolean {
@@ -197,23 +196,32 @@ export function clearSessionCookie(req: Request, res: Response): void {
   }
 }
 
-export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const token = req.cookies?.[SESSION_COOKIE_NAME];
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required. Please sign in.' });
-    return;
-  }
+export async function requireAuth(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const token = req.cookies?.[SESSION_COOKIE_NAME];
+    if (!token) {
+      res.status(401).json({ error: 'Authentication required. Please sign in.' });
+      return;
+    }
 
-  const user = lookupSession(token);
-  if (!user) {
-    clearSessionCookie(req, res);
-    res.status(401).json({ error: 'Your session has expired or been signed out. Please log in again.' });
-    return;
-  }
+    const user = await lookupSession(token);
+    if (!user) {
+      clearSessionCookie(req, res);
+      res.status(401).json({ error: 'Your session has expired or been signed out. Please log in again.' });
+      return;
+    }
 
-  req.user = user;
-  req.sessionToken = token;
-  next();
+    req.user = user;
+    req.sessionToken = token;
+    next();
+  } catch (err) {
+    console.error('Authentication check failed:', err);
+    res.status(500).json({ error: 'Database connection error while verifying your session.' });
+  }
 }
 
 export function verifyCsrfProtection(req: Request, res: Response, next: NextFunction): void {
@@ -222,7 +230,7 @@ export function verifyCsrfProtection(req: Request, res: Response, next: NextFunc
     return;
   }
 
-  // Custom header cannot be forged cross-origin without explicit CORS approval
+  // Custom header cannot be forged cross-origin without CORS approval
   const requestedWith = req.get('x-requested-with');
   if (requestedWith === 'XMLHttpRequest') {
     next();

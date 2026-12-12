@@ -1,14 +1,8 @@
-import fs from 'fs';
 import path from 'path';
+import { eq } from 'drizzle-orm';
 import { v4 as uuidv4 } from 'uuid';
-
-const DEFAULT_STORAGE_DIR = path.resolve(process.cwd(), 'storage', 'private');
-export const PRIVATE_STORAGE_DIR =
-  process.env.TRUSTVAULT_STORAGE_DIR && process.env.TRUSTVAULT_STORAGE_DIR.trim()
-    ? path.resolve(process.env.TRUSTVAULT_STORAGE_DIR.trim())
-    : DEFAULT_STORAGE_DIR;
-
-fs.mkdirSync(PRIVATE_STORAGE_DIR, { recursive: true });
+import { db, nowUtcIso, type DbExecutor } from './db.ts';
+import { documentBlobs } from '../src/db/schema.ts';
 
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 
@@ -116,40 +110,49 @@ export function validateUploadedFile(originalName: string, mimeType: string, siz
   };
 }
 
-function resolvePrivatePath(storageKey: string): string {
-  // Reject anything containing directory traversal or path separators
+function validateStorageKey(storageKey: string): string {
   if (!storageKey || !/^[a-zA-Z0-9_-]+\.bin$/.test(storageKey)) {
     throw new Error('Invalid storage key');
   }
-  const resolved = path.resolve(PRIVATE_STORAGE_DIR, storageKey);
-  if (!resolved.startsWith(PRIVATE_STORAGE_DIR + path.sep)) {
-    throw new Error('Storage path traversal blocked');
-  }
-  return resolved;
+  return storageKey;
 }
 
-export async function savePrivateFile(buffer: Buffer): Promise<string> {
-  const storageKey = `${uuidv4()}.bin`;
-  const targetPath = resolvePrivatePath(storageKey);
-  await fs.promises.writeFile(targetPath, buffer, { mode: 0o600 });
+export async function savePrivateFile(
+  buffer: Buffer,
+  executor: DbExecutor = db,
+  storageKeyOverride?: string
+): Promise<string> {
+  const storageKey = validateStorageKey(storageKeyOverride || `${uuidv4()}.bin`);
+  await executor.insert(documentBlobs).values({
+    storageKey,
+    content: buffer,
+    byteSize: buffer.length,
+    createdAt: nowUtcIso(),
+  });
   return storageKey;
 }
 
 export async function readPrivateFile(storageKey: string): Promise<Buffer> {
-  const targetPath = resolvePrivatePath(storageKey);
-  return fs.promises.readFile(targetPath);
+  const key = validateStorageKey(storageKey);
+  const rows = await db
+    .select({ content: documentBlobs.content })
+    .from(documentBlobs)
+    .where(eq(documentBlobs.storageKey, key))
+    .limit(1);
+
+  if (rows.length === 0 || !rows[0].content) {
+    throw new Error('Stored document payload not found in cloud storage.');
+  }
+
+  return Buffer.isBuffer(rows[0].content) ? rows[0].content : Buffer.from(rows[0].content);
 }
 
-export async function deletePrivateFile(storageKey: string): Promise<void> {
-  const targetPath = resolvePrivatePath(storageKey);
-  try {
-    await fs.promises.unlink(targetPath);
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code !== 'ENOENT') {
-      throw err;
-    }
-  }
+export async function deletePrivateFile(
+  storageKey: string,
+  executor: DbExecutor = db
+): Promise<void> {
+  const key = validateStorageKey(storageKey);
+  await executor.delete(documentBlobs).where(eq(documentBlobs.storageKey, key));
 }
 
 export function sanitizeDownloadFilename(name: string): string {
